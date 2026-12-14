@@ -135,9 +135,22 @@ MODE_LOCAL_2P       EQU 1
 MODE_LOCAL_4P       EQU 2       ; not available yet
 MODE_ONLINE         EQU 3       ; not available yet
 
-; UI input mode and cursor selection (shared by Input and Renderer)
+; UI input mode, commands, and cursor selection (shared by Input, Renderer, Menu)
 MODE_MOVE           EQU 0
 MODE_WALL           EQU 1
+
+CMD_NONE            EQU 0
+CMD_UP              EQU 1
+CMD_RIGHT           EQU 2
+CMD_DOWN            EQU 3
+CMD_LEFT            EQU 4
+CMD_CONFIRM         EQU 5       ; Enter
+CMD_TOGGLE_WALL     EQU 6       ; F: enter or exit wall mode
+CMD_ROTATE_WALL     EQU 7       ; R: toggle horizontal / vertical wall
+CMD_CANCEL          EQU 8       ; Esc: cancel wall mode or pause/quit in move mode
+CMD_NEW_GAME        EQU 9       ; N: new game (pause / game-over screen)
+CMD_MAIN_MENU       EQU 10      ; M: main menu (pause / game-over screen)
+CMD_QUIT            EQU 11      ; Q: quit (pause / game-over screen)
 
 SelectionState STRUCT
     mode            DWORD ?     ; MODE_MOVE or MODE_WALL
@@ -179,11 +192,13 @@ COLOR_BOTTOM        EQU white + (blue * 16)
 COLOR_VALID         EQU lightGreen
 COLOR_INVALID       EQU lightRed
 
-; Forward declarations for calls from main only; everything else is included in dependency order.
-InitializeGame PROTO, pGame:PTR GameState, playerCount:DWORD
-DrawBoard      PROTO, pGame:PTR GameState
-ShowMainMenu   PROTO
-RunMatch       PROTO, mode:DWORD
+; Forward declarations for cross-module calls in dependency order.
+InitializeGame     PROTO, pGame:PTR GameState, playerCount:DWORD
+DrawBoard          PROTO, pGame:PTR GameState
+DrawSelection      PROTO, pGame:PTR GameState, pSel:PTR SelectionState
+DrawBoardSelection PROTO, pGame:PTR GameState, pSel:PTR SelectionState
+ShowMainMenu       PROTO
+RunMatch           PROTO, mode:DWORD
 IF RUN_BOARD_TESTS
     RunBoardTests PROTO
 ENDIF

@@ -475,20 +475,27 @@ DrawWallPreview ENDP
 ; in:  pGame (read only), pSel (SelectionState; may be NULL)
 ; out: none
 ; clobbers: eax, ecx, edx, flags
-DrawSelection PROC, pGame:PTR GameState, pSel:PTR SelectionState
+DrawSelection PROC USES edi, pGame:PTR GameState, pSel:PTR SelectionState
     mov eax, pSel
     test eax, eax
     jz selectionDone
     mov edx, pGame
     cmp [edx].GameState.winner, NO_PLAYER
     jne selectionDone
+    call GetTextColor
+    movzx edi, al
+    mov eax, pSel
     cmp [eax].SelectionState.mode, MODE_WALL
     je showWallPreview
     invoke DrawMoveHints, pGame
     invoke DrawMoveCursor, pGame, pSel
-    ret
+    jmp finishSelection
 showWallPreview:
     invoke DrawWallPreview, pGame, pSel
+finishSelection:
+    invoke PositionAt, 0, footerY
+    mov eax, edi
+    call SetTextColor
 selectionDone:
     ret
 DrawSelection ENDP
