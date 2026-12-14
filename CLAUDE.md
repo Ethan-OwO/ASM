@@ -1,49 +1,52 @@
-# 給 AI 的規則
+# CROSSGRID
 
-先讀 `docs/ARCHITECTURE.md`（規格）。這份檔案是硬性規定，衝突時以這裡為準。
+本機雙人 Quoridor 類遊戲，Windows Console，32 位元 MASM（ML 6.11）+ Irvine32。規格見 `docs/ARCHITECTURE.md`。
 
-## 工具鏈（不可改）
+## 建置與執行
 
-- **32 位元 MASM（ML 6.11）+ Irvine32，Windows Console。** 不要改用 x64、ml64、NASM、UASM/JWasm、C 或其他語言。
-- `make.bat` 是課程原版，**不要修改**。它在根目錄執行 `ML /c /coff /Zi main.asm`。
-- `main.asm` 的課程範本行不可動：`INCLUDE Irvine32.inc`、`main EQU start@0`、`main PROC`、`exit`、`main ENDP`、`END main`。
-- 只能用 Irvine32、Kernel32、User32 已有的函式。不要加新的 .lib。
+```bat
+make.bat      :: 在 repo 根目錄執行，產生 main.exe
+main.exe      :: 視窗至少 74 × 25，主版面 110 × 43
+```
 
-## 檔案與模組
+`make.bat` 是課程原版（`ML /c /coff /Zi main.asm` + `LINK /entry:start`），沿用不改。`main.asm` 保留課程範本的 `INCLUDE Irvine32.inc`、`main EQU start@0`、`exit`、`END main`。
 
-- 新程序放進 ARCHITECTURE.md 第 3 節對應的檔案。不要新增平行檔案；真的需要時，同時更新 `main.asm` 的 INCLUDE 和 ARCHITECTURE.md。
-- **只有 `main.asm` 可以 INCLUDE。** 模組之間不互相 INCLUDE。INCLUDE 順序 = 相依順序，被呼叫者在前。
-- 常數一律放 `src/config.inc`，不寫魔術數字（9、8、81、64 都要用 `BOARD_COLS`、`WALL_COLS`、`CELL_COUNT`、`WALL_COUNT`）。
-- 模組邊界：
-  - 只有 GameManager（`game.inc`）能寫 `gameData`。
-  - Rules 試放牆只寫局部副本。
-  - 查邊只能用 `GetOpenNeighbor` / `IsWallBetween`，不可自己算牆擋不擋。
-  - 規則與 BFS 只讀 `wallAt`，不讀 `wallOwner`。
-  - Renderer 唯讀；Input 只改介面狀態。
+## 專案結構
 
-## 組語寫法
+```text
+main.asm              入口、gameData、INCLUDE 所有模組
+src/config.inc        常數、結構、PROTO
+src/core/board.inc    座標換算、牆表、查邊、目標列
+src/core/player.inc   玩家位置與庫存
+src/rules/path.inc    BFS
+src/rules/rules.inc   移動、跳躍、放牆驗證
+src/game/game.inc     初始化、提交動作、換手、判勝
+src/ui/input.inc      按鍵與游標
+src/ui/render.inc     畫面
+tests/board_tests.inc 自測（RUN_BOARD_TESTS）
+```
 
-- 一般程序用 `PROC` + 具名參數 + `INVOKE`（stdcall）。需要時用 `LOCAL`。
-- 回傳值放 EAX：`Is…/Has…` 回傳 1/0；`Validate…/Try…` 回傳 `RESULT_OK = 0` 或具名錯誤碼。
-- EAX、ECX、EDX 可被破壞。動到 EBX、ESI、EDI 要寫在 `USES`。回傳 EAX 的程序不能 `USES eax`。
-- **`INVOKE` 傳 `ADDR 區域變數` 時會用 `lea eax` 暗中改掉 EAX**。不要同時把 EAX 當參數傳。
-- 範圍檢查用無號比較 `cmp … / jae`，負數自然會被擋。用格號定址前先排除 `NO_CELL` / `NO_ANCHOR`。
-- 讀 BYTE 用 `movzx`。`div` 前先 `xor edx, edx`。
-- 每個程序上方用固定格式的註解標頭：Procedure、功能、輸入、輸出、修改、副作用、演算法。
+- 只有 `main.asm` 做 `INCLUDE`，順序就是相依順序（被呼叫者在前）。新增檔案時一併更新 `main.asm` 與 ARCHITECTURE.md。
+- 常數放 `src/config.inc`，用 `BOARD_COLS`、`WALL_COLS`、`CELL_COUNT`、`WALL_COUNT` 等名稱而不是數字。格號列寬 9、錨點列寬 8，容易混。
+- 只有 `game.inc` 修改 `gameData`。Rules 試放牆在局部副本上做；Renderer 只讀。
+- 查兩格之間有沒有牆統一用 `GetOpenNeighbor` / `IsWallBetween`。規則與 BFS 只看 `wallAt`，`wallOwner` 只用來配色。
 
-## 編碼
+## 程式慣例
 
-- `.asm` / `.inc`：UTF-8 無 BOM、**CRLF**。`.gitattributes` 設了 `-text`，Git 不會幫你轉，請用正確換行存檔。
-- 中文只能出現在 `;` 註解裡。字串、識別字一律 ASCII。
+- `PROC` + 具名參數 + `INVOKE`（stdcall），區域變數用 `LOCAL`。
+- 回傳值放 EAX：`Is…/Has…` 回傳 1/0，`Validate…/Try…` 回傳 `RESULT_OK = 0` 或錯誤碼。
+- EAX、ECX、EDX 可被破壞；用到 EBX、ESI、EDI 寫進 `USES`。
+- `INVOKE` 傳 `ADDR 區域變數` 時 MASM 會用 `lea eax`，同一個 INVOKE 裡不要再傳 EAX。
+- 範圍檢查用無號 `jae`（負數會變成很大的無號數）。讀 BYTE 用 `movzx`，`div` 前清 EDX。
+- 程序上方用統一的註解標頭：Procedure、功能、輸入、輸出、修改、副作用、演算法。
+- `.asm` / `.inc` 用 UTF-8 無 BOM、CRLF（`.gitattributes` 設 `-text`，Git 不會自動轉換）。中文只寫在註解，字串用 ASCII。
 
-## 測試與誠實回報
+## 測試
 
-- 只有在 Windows 實機跑 `make.bat` + `main.exe` 才算驗證過。沒有跑過就寫「未驗證」，**不要宣稱通過**。
-- 不要把模擬器、暫存腳本、只能在某一台電腦跑的工具的結果寫進文件。
-- 改規則時，同時在 `tests/board_tests.inc` 或 `docs/TESTING.md` 補對應的案例。
+- `src/config.inc` 設 `RUN_BOARD_TESTS EQU 1`，`main.exe` 啟動後會印出六組 `[PASS]/[FAIL]`。
+- 規則案例與結果紀錄在 `docs/TESTING.md`，新增規則時順便補案例。
 
-## Repo 規則
+## Git
 
-- 不要 commit：`.exe/.obj/.pdb/.lst`、PDF、影片、圖片、產生的資料檔。
-- 一律開 PR 到 `main`，一個 PR 只做一件事。
-- 文件保持精簡：只寫規格和規則，不寫過程紀錄、報告或長篇說明。介面改了才更新 ARCHITECTURE.md。
+- 改動透過 PR 合併到 `main`。
+- 編譯產物（`.exe/.obj/.pdb/.lst`）與 PDF、影片等大檔不進 repo。
