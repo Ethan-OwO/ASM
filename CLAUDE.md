@@ -25,7 +25,8 @@ src/ui/input.inc      按鍵 → GameAction
 src/ui/render.inc     畫面
 src/ui/menu.inc       主選單
 src/app/match.inc     一局的主迴圈、動作來源分派
-tests/board_tests.inc 自測（RUN_BOARD_TESTS）
+tests/path_tests.inc  BFS 雙人與四人案例
+tests/board_tests.inc 自測入口（RUN_BOARD_TESTS）
 ```
 
 - 只有 `main.asm` 做 `INCLUDE`，順序就是相依順序（被呼叫者在前）。新增檔案時一併更新 `main.asm` 與 ARCHITECTURE.md。
@@ -56,7 +57,7 @@ tests/board_tests.inc 自測（RUN_BOARD_TESTS）
 
 ## 測試
 
-- `src/config.inc` 設 `RUN_BOARD_TESTS EQU 1`，`main.exe` 啟動後會印出十二組 `[PASS]/[FAIL]`，按任意鍵後進主選單。
+- `src/config.inc` 設 `RUN_BOARD_TESTS EQU 1`，`main.exe` 啟動後會印出十三組 `[PASS]/[FAIL]`，按任意鍵後進主選單。
 - 規則案例與結果紀錄在 `docs/TESTING.md`，新增規則時順便補案例。
 
 ## Git

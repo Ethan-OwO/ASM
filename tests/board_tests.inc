@@ -8,6 +8,8 @@
     goalText      BYTE "Goal rows",0
     anchorText    BYTE "Wall spans",0
     ownerText     BYTE "Owners",0
+    pathText      BYTE "BFS",0
+    pathCaseText  BYTE " B",0
 
 .code
 ; TestGameReset - InitializeGame must not rely on zeroed memory
@@ -571,7 +573,7 @@ TestJumps ENDP
 ; clobbers: eax, ecx, edx, flags
 TestWalls PROC USES esi edi
     LOCAL fixture:GameState
-    ; path checks (T14, T15) wait for the real HasPathToGoal
+    ; TestPaths in path_tests.inc covers blocked paths (T14, T15).
 
     lea esi, fixture
     lea edi, [esi].GameState.wallAt
@@ -879,11 +881,11 @@ printResult:
     ret
 ReportBoardTest ENDP
 
-; RunBoardTests - run all twelve self-test groups
+; RunBoardTests - run all self-test groups, three or four per line
 ; in:  none
 ; out: none
 ; clobbers: eax, ecx, edx, flags
-RunBoardTests PROC
+RunBoardTests PROC USES ebx
     ; groups are independent: a failure does not stop the rest
     call TestGameReset
     invoke ReportBoardTest, OFFSET resetText, eax
@@ -905,6 +907,21 @@ RunBoardTests PROC
     invoke ReportBoardTest, OFFSET jumpText, eax
     call TestWalls
     invoke ReportBoardTest, OFFSET wallText, eax
+    call TestPaths
+    mov ebx, edx                ; keep the first failing case across ReportBoardTest
+    invoke ReportBoardTest, OFFSET pathText, eax
+    test ebx, ebx
+    jz pathsReported
+    mov edx, OFFSET pathCaseText
+    call WriteString
+    cmp ebx, 10
+    jae printPathNumber
+    mov al, '0'
+    call WriteChar
+printPathNumber:
+    mov eax, ebx
+    call WriteDec
+pathsReported:
     call Crlf
     call TestFourPlayerSetup
     invoke ReportBoardTest, OFFSET fourText, eax

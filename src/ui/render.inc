@@ -81,7 +81,7 @@ selectFooter:
     jae gotViewHeight
     mov eax, PANEL_H
 gotViewHeight:
-    add eax, ORIGIN_Y + 1
+    add eax, ORIGIN_Y           ; leave four test lines and one line for WaitMsg
     mov footerY, eax
     mov eax, 1
     ret
