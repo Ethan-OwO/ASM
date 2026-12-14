@@ -13,10 +13,10 @@ ResetSelection PROC USES esi, pGame:PTR GameState, playerId:DWORD, pSel:PTR Sele
     LOCAL gridRow:DWORD, gridCol:DWORD
 
     mov esi, pSel
-    mov [esi].SelectionState.mode, MODE_MOVE
-    mov [esi].SelectionState.wallKind, WALL_HORIZONTAL
-    mov [esi].SelectionState.cursorRow, 0
-    mov [esi].SelectionState.cursorCol, 0
+    mov [esi].SelectionState.selMode, SEL_MOVE
+    mov [esi].SelectionState.selWall, WALL_HORIZONTAL
+    mov [esi].SelectionState.selRow, 0
+    mov [esi].SelectionState.selCol, 0
 
     cmp playerId, MAX_PLAYERS
     jae resetSelDone
@@ -29,9 +29,9 @@ ResetSelection PROC USES esi, pGame:PTR GameState, playerId:DWORD, pSel:PTR Sele
     test eax, eax
     jz resetSelDone
     mov eax, gridRow
-    mov [esi].SelectionState.cursorRow, eax
+    mov [esi].SelectionState.selRow, eax
     mov eax, gridCol
-    mov [esi].SelectionState.cursorCol, eax
+    mov [esi].SelectionState.selCol, eax
 resetSelDone:
     ret
 ResetSelection ENDP
@@ -146,7 +146,7 @@ UpdateSelection PROC USES esi, pSel:PTR SelectionState, command:DWORD
 
     mov maxRow, BOARD_ROWS
     mov maxCol, BOARD_COLS
-    cmp [esi].SelectionState.mode, MODE_WALL
+    cmp [esi].SelectionState.selMode, SEL_WALL
     jne checkMoveCommand
     mov maxRow, WALL_ROWS
     mov maxCol, WALL_COLS
@@ -163,80 +163,80 @@ checkMoveCommand:
     jmp noSelectionChange
 
 moveCursorUp:
-    mov ecx, [esi].SelectionState.cursorRow
+    mov ecx, [esi].SelectionState.selRow
     test ecx, ecx
     jz noSelectionChange
     dec ecx
-    mov [esi].SelectionState.cursorRow, ecx
+    mov [esi].SelectionState.selRow, ecx
     mov eax, 1
     ret
 
 moveCursorDown:
-    mov ecx, [esi].SelectionState.cursorRow
+    mov ecx, [esi].SelectionState.selRow
     inc ecx
     cmp ecx, maxRow
     jae noSelectionChange
-    mov [esi].SelectionState.cursorRow, ecx
+    mov [esi].SelectionState.selRow, ecx
     mov eax, 1
     ret
 
 moveCursorLeft:
-    mov ecx, [esi].SelectionState.cursorCol
+    mov ecx, [esi].SelectionState.selCol
     test ecx, ecx
     jz noSelectionChange
     dec ecx
-    mov [esi].SelectionState.cursorCol, ecx
+    mov [esi].SelectionState.selCol, ecx
     mov eax, 1
     ret
 
 moveCursorRight:
-    mov ecx, [esi].SelectionState.cursorCol
+    mov ecx, [esi].SelectionState.selCol
     inc ecx
     cmp ecx, maxCol
     jae noSelectionChange
-    mov [esi].SelectionState.cursorCol, ecx
+    mov [esi].SelectionState.selCol, ecx
     mov eax, 1
     ret
 
 handleToggleMode:
-    cmp [esi].SelectionState.mode, MODE_MOVE
+    cmp [esi].SelectionState.selMode, SEL_MOVE
     je switchToWall
-    mov [esi].SelectionState.mode, MODE_MOVE
+    mov [esi].SelectionState.selMode, SEL_MOVE
     mov eax, 1
     ret
 
 switchToWall:
-    mov [esi].SelectionState.mode, MODE_WALL
+    mov [esi].SelectionState.selMode, SEL_WALL
     ; clamp cell 0..8 into wall anchor 0..7 when entering wall mode
-    cmp [esi].SelectionState.cursorRow, WALL_ROWS
+    cmp [esi].SelectionState.selRow, WALL_ROWS
     jb clampWallCol
-    mov [esi].SelectionState.cursorRow, WALL_ROWS - 1
+    mov [esi].SelectionState.selRow, WALL_ROWS - 1
 clampWallCol:
-    cmp [esi].SelectionState.cursorCol, WALL_COLS
+    cmp [esi].SelectionState.selCol, WALL_COLS
     jb toggleWallDone
-    mov [esi].SelectionState.cursorCol, WALL_COLS - 1
+    mov [esi].SelectionState.selCol, WALL_COLS - 1
 toggleWallDone:
     mov eax, 1
     ret
 
 handleRotateWall:
-    cmp [esi].SelectionState.mode, MODE_WALL
+    cmp [esi].SelectionState.selMode, SEL_WALL
     jne noSelectionChange
-    cmp [esi].SelectionState.wallKind, WALL_HORIZONTAL
+    cmp [esi].SelectionState.selWall, WALL_HORIZONTAL
     je setVerticalWall
-    mov [esi].SelectionState.wallKind, WALL_HORIZONTAL
+    mov [esi].SelectionState.selWall, WALL_HORIZONTAL
     mov eax, 1
     ret
 setVerticalWall:
-    mov [esi].SelectionState.wallKind, WALL_VERTICAL
+    mov [esi].SelectionState.selWall, WALL_VERTICAL
     mov eax, 1
     ret
 
 handleCancelMode:
     ; Esc in wall mode returns to move mode; in move mode it is handled by ReadLocalAction
-    cmp [esi].SelectionState.mode, MODE_WALL
+    cmp [esi].SelectionState.selMode, SEL_WALL
     jne noSelectionChange
-    mov [esi].SelectionState.mode, MODE_MOVE
+    mov [esi].SelectionState.selMode, SEL_MOVE
     mov eax, 1
     ret
 
@@ -286,20 +286,20 @@ redrawSelection:
     jmp readActionLoop
 
 confirmSelection:
-    cmp sel.mode, MODE_WALL
+    cmp sel.selMode, SEL_WALL
     je confirmWall
-    invoke CellToIndex, sel.cursorRow, sel.cursorCol
+    invoke CellToIndex, sel.selRow, sel.selCol
     mov [edi].GameAction.actKind, ACTION_MOVE
     mov [edi].GameAction.actCell, eax
     ret
 
 confirmWall:
     mov [edi].GameAction.actKind, ACTION_WALL
-    mov eax, sel.cursorRow
+    mov eax, sel.selRow
     mov [edi].GameAction.actRow, eax
-    mov eax, sel.cursorCol
+    mov eax, sel.selCol
     mov [edi].GameAction.actCol, eax
-    mov eax, sel.wallKind
+    mov eax, sel.selWall
     mov [edi].GameAction.actWall, eax
     ret
 

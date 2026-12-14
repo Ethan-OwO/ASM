@@ -2,8 +2,9 @@
 .data
     tileWidth       DWORD TILE_W
     tileHeight      DWORD TILE_H
-    panelX          DWORD ?
-    footerY         DWORD ?
+    panelX          DWORD 0
+    footerY         DWORD 0
+    layoutReady     DWORD 0
     boardTitle      BYTE "CROSSGRID",0
     previewTitle    BYTE "LOCAL 2P MATCH",0
     playerOneTag    BYTE "P1",0
@@ -97,9 +98,11 @@ selectFooter:
 gotViewHeight:
     add eax, ORIGIN_Y           ; leave four test lines and one line for WaitMsg
     mov footerY, eax
+    mov layoutReady, 1
     mov eax, 1
     ret
 layoutFailed:
+    mov layoutReady, 0
     xor eax, eax
     ret
 ChooseLayout ENDP
@@ -385,13 +388,13 @@ DrawMoveCursor PROC USES ebx esi edi, pGame:PTR GameState, pSel:PTR SelectionSta
     mov esi, pSel
     test esi, esi
     jz cursorDone
-    cmp [esi].SelectionState.mode, MODE_MOVE
+    cmp [esi].SelectionState.selMode, SEL_MOVE
     jne cursorDone
     mov eax, pGame
     cmp [eax].GameState.winner, NO_PLAYER
     jne cursorDone
-    mov ebx, [esi].SelectionState.cursorRow
-    mov edi, [esi].SelectionState.cursorCol
+    mov ebx, [esi].SelectionState.selRow
+    mov edi, [esi].SelectionState.selCol
     invoke IsInsideBoard, ebx, edi
     test eax, eax
     jz cursorDone
@@ -410,7 +413,7 @@ DrawMoveCursor PROC USES ebx esi edi, pGame:PTR GameState, pSel:PTR SelectionSta
     invoke PrintAt, eax, edi, COLOR_TITLE, ADDR cursorRightTag
     ret
 drawSmallCursor:
-    invoke CellToIndex, [esi].SelectionState.cursorRow, [esi].SelectionState.cursorCol
+    invoke CellToIndex, [esi].SelectionState.selRow, [esi].SelectionState.selCol
     invoke GetPlayerAt, pGame, eax
     cmp eax, NO_PLAYER
     jne cursorDone
@@ -429,26 +432,26 @@ DrawWallPreview PROC USES ebx esi edi, pGame:PTR GameState, pSel:PTR SelectionSt
     mov esi, pSel
     test esi, esi
     jz previewDone
-    cmp [esi].SelectionState.mode, MODE_WALL
+    cmp [esi].SelectionState.selMode, SEL_WALL
     jne previewDone
     mov edi, pGame
     cmp [edi].GameState.winner, NO_PLAYER
     jne previewDone
-    mov ebx, [esi].SelectionState.cursorRow
-    mov ecx, [esi].SelectionState.cursorCol
+    mov ebx, [esi].SelectionState.selRow
+    mov ecx, [esi].SelectionState.selCol
     invoke IsInsideAnchor, ebx, ecx
     test eax, eax
     jz previewDone
 
     mov eax, [edi].GameState.currentPlayer
-    mov ecx, [esi].SelectionState.cursorCol
-    mov edx, [esi].SelectionState.wallKind
+    mov ecx, [esi].SelectionState.selCol
+    mov edx, [esi].SelectionState.selWall
     invoke ValidateWall, edi, eax, ebx, ecx, edx
     cmp eax, RESULT_OK
     jne invalidPreview
     mov previewInk, COLOR_VALID
     mov previewGlyph, '-'
-    cmp [esi].SelectionState.wallKind, WALL_VERTICAL
+    cmp [esi].SelectionState.selWall, WALL_VERTICAL
     jne drawPreviewSpan
     mov previewGlyph, ':'
     jmp drawPreviewSpan
@@ -458,8 +461,8 @@ invalidPreview:
     mov previewGlyph, '!'
 
 drawPreviewSpan:
-    invoke GridToScreen, ebx, [esi].SelectionState.cursorCol
-    cmp [esi].SelectionState.wallKind, WALL_HORIZONTAL
+    invoke GridToScreen, ebx, [esi].SelectionState.selCol
+    cmp [esi].SelectionState.selWall, WALL_HORIZONTAL
     jne previewVertical
     add edx, tileHeight
     mov ecx, tileWidth
@@ -467,7 +470,7 @@ drawPreviewSpan:
     invoke PaintBlock, eax, edx, ecx, GAP_H, previewInk, previewGlyph
     ret
 previewVertical:
-    cmp [esi].SelectionState.wallKind, WALL_VERTICAL
+    cmp [esi].SelectionState.selWall, WALL_VERTICAL
     jne previewDone
     add eax, tileWidth
     mov ecx, tileHeight
@@ -482,6 +485,8 @@ DrawWallPreview ENDP
 ; out: none
 ; clobbers: eax, ecx, edx, flags
 DrawSelection PROC USES edi, pGame:PTR GameState, pSel:PTR SelectionState
+    cmp layoutReady, 1
+    jne selectionDone
     mov eax, pSel
     test eax, eax
     jz selectionDone
@@ -491,7 +496,7 @@ DrawSelection PROC USES edi, pGame:PTR GameState, pSel:PTR SelectionState
     call GetTextColor
     movzx edi, al
     mov eax, pSel
-    cmp [eax].SelectionState.mode, MODE_WALL
+    cmp [eax].SelectionState.selMode, SEL_WALL
     je showWallPreview
     invoke DrawMoveHints, pGame
     invoke DrawMoveCursor, pGame, pSel
@@ -600,21 +605,9 @@ DrawBoard ENDP
 ; in:  pGame (read only), pSel (SelectionState; may be NULL)
 ; out: none
 ; clobbers: eax, ecx, edx, flags
-DrawBoardSelection PROC USES edi, pGame:PTR GameState, pSel:PTR SelectionState
+DrawBoardSelection PROC, pGame:PTR GameState, pSel:PTR SelectionState
     invoke DrawBoard, pGame
-    mov eax, pSel
-    test eax, eax
-    jz boardSelectionDone
-    call ChooseLayout
-    test eax, eax
-    jz boardSelectionDone
-    call GetTextColor
-    movzx edi, al
     invoke DrawSelection, pGame, pSel
-    invoke PositionAt, 0, footerY
-    mov eax, edi
-    call SetTextColor
-boardSelectionDone:
     ret
 DrawBoardSelection ENDP
 
@@ -623,6 +616,8 @@ DrawBoardSelection ENDP
 ; out: none
 ; clobbers: eax, ecx, edx, flags
 DrawActionMessage PROC USES edi, errCode:DWORD
+    cmp layoutReady, 1
+    jne messageDone
     mov eax, errCode
     cmp eax, RESULT_OK
     je messageDone

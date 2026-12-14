@@ -21,9 +21,9 @@ src/core/player.inc   玩家位置、庫存、佔位查詢
 src/rules/path.inc    BFS
 src/rules/rules.inc   移動、跳躍、放牆驗證
 src/game/game.inc     初始化、ApplyAction（提交、換手、判勝）
-src/ui/input.inc      按鍵 → GameAction
-src/ui/render.inc     畫面
-src/ui/menu.inc       主選單
+src/ui/input.inc      按鍵 → GameAction（含暫停觸發）
+src/ui/render.inc     畫面、可走提示、放牆預覽、錯誤訊息
+src/ui/menu.inc       主選單、暫停與結束畫面
 src/app/match.inc     一局的主迴圈、動作來源分派
 tests/path_tests.inc  BFS 雙人與四人案例
 tests/board_tests.inc 自測入口（RUN_BOARD_TESTS）

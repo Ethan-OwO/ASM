@@ -137,9 +137,9 @@ MODE_LOCAL_2P       EQU 1
 MODE_LOCAL_4P       EQU 2       ; not available yet
 MODE_ONLINE         EQU 3       ; not available yet
 
-; UI input mode, commands, and cursor selection (shared by Input, Renderer, Menu)
-MODE_MOVE           EQU 0
-MODE_WALL           EQU 1
+; UI selection mode, commands, and cursor selection (shared by Input, Renderer, Menu)
+SEL_MOVE            EQU 0
+SEL_WALL            EQU 1
 
 CMD_NONE            EQU 0
 CMD_UP              EQU 1
@@ -154,11 +154,12 @@ CMD_NEW_GAME        EQU 9       ; N: new game (pause / game-over screen)
 CMD_MAIN_MENU       EQU 10      ; M: main menu (pause / game-over screen)
 CMD_QUIT            EQU 11      ; Q: quit (pause / game-over screen)
 
+; Fields use a sel prefix to avoid clashing with parameter names.
 SelectionState STRUCT
-    mode            DWORD ?     ; MODE_MOVE or MODE_WALL
-    cursorRow       DWORD ?     ; 0..BOARD_ROWS-1 in move mode; 0..WALL_ROWS-1 in wall mode
-    cursorCol       DWORD ?     ; 0..BOARD_COLS-1 in move mode; 0..WALL_COLS-1 in wall mode
-    wallKind        DWORD ?     ; WALL_HORIZONTAL or WALL_VERTICAL
+    selMode         DWORD ?     ; SEL_MOVE or SEL_WALL
+    selRow          DWORD ?     ; 0..BOARD_ROWS-1 in move mode; 0..WALL_ROWS-1 in wall mode
+    selCol          DWORD ?     ; 0..BOARD_COLS-1 in move mode; 0..WALL_COLS-1 in wall mode
+    selWall         DWORD ?     ; WALL_HORIZONTAL or WALL_VERTICAL
 SelectionState ENDS
 
 ; Console layout (full and small share the gaps). Positions derive from origin, tile size and gap.
