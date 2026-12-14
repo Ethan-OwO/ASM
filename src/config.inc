@@ -50,6 +50,25 @@ DIR_UP              EQU 0
 DIR_RIGHT           EQU 1
 DIR_DOWN            EQU 2
 DIR_LEFT            EQU 3
+DIR_COUNT           EQU 4       ; 方向值 0 到 DIR_COUNT - 1，順時針排列
+
+IF (DIR_COUNT AND (DIR_COUNT - 1)) NE 0
+    .ERR <Direction count must be a power of two for AND wrapping>
+ENDIF
+
+; Rules：一般移動最多 3 個，加上直跳或兩個側跳，合計上限 5。
+MAX_MOVES           EQU 5
+
+; Validate… 的回傳值。0 代表合法，其他值表示第一個失敗的檢查。
+RESULT_OK              EQU 0
+ERR_BAD_PLAYER         EQU 1   ; 玩家編號不在 0 到 MAX_PLAYERS - 1
+ERR_ILLEGAL_MOVE       EQU 2   ; 落點不在 BuildLegalMoves 的清單
+ERR_WALL_RANGE         EQU 3   ; 錨點不在 0 到 WALL_ROWS - 1、WALL_COLS - 1
+ERR_WALL_KIND          EQU 4   ; 方向不是水平或垂直
+ERR_NO_WALLS_LEFT      EQU 5   ; 剩餘牆數為 0
+ERR_WALL_OCCUPIED      EQU 6   ; 同錨點已有牆：完全重疊或十字交叉
+ERR_WALL_OVERLAP       EQU 7   ; 與同向相鄰錨點部分重疊
+ERR_WALL_BLOCKS_PATH   EQU 8   ; 試放後至少一方到不了目標列
 
 PlayerState STRUCT
     cellId          DWORD ?

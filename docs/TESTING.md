@@ -12,7 +12,10 @@
 ```text
   [PASS] Reset  [PASS] Cells  [PASS] Edges
   [PASS] Goal rows  [PASS] Wall spans  [PASS] Owners
+  [PASS] Moves  [PASS] Jumps  [PASS] Walls
 ```
+
+Moves、Jumps、Walls 自動跑下表的 T05–T08、T10–T12、T16（移動部分）、T24。T14、T15 要等 `HasPathToGoal` 實作後補進 `TestWalls`。
 
 失敗時在 `tests/board_tests.inc` 對應的 `xxxFailed` 標籤設中斷點，用 WinDbg 查暫存器。
 
