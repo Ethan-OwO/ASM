@@ -89,6 +89,19 @@ Main → Input / Renderer → Board（唯讀）
 
 時間 O(V + E)，空間 O(V)。放牆驗證時兩位玩家各跑一次，共用同一份副本。
 
+介面固定：`HasPathToGoal(pWalls:PTR BYTE, startCell, playerId)`，EAX = 1/0，不寫牆表。
+
+## 4.1 Rules 介面
+
+| 程序 | 參數 | 回傳 EAX |
+|---|---|---|
+| `BuildLegalMoves` | `pGame, playerId, pMoves`（`MAX_MOVES` 個 DWORD） | 落點數 |
+| `ValidateMove` | `pGame, playerId, targetCell` | `RESULT_OK` / `ERR_BAD_PLAYER` / `ERR_ILLEGAL_MOVE` |
+| `CheckWallGeometry` | `pWalls, gridRow, gridCol, wallKind` | `RESULT_OK` / `ERR_WALL_KIND` / `ERR_WALL_RANGE` / `ERR_WALL_OCCUPIED` / `ERR_WALL_OVERLAP` |
+| `ValidateWall` | `pGame, playerId, gridRow, gridCol, wallKind` | 以上加 `ERR_NO_WALLS_LEFT` / `ERR_WALL_BLOCKS_PATH` |
+
+錯誤碼定義在 `config.inc`。Rules 全部唯讀；提交（寫牆、扣牆、移動）由 GameManager 在驗證通過後做。
+
 ## 5. 操作（Phase 5）
 
 | 模式 | 按鍵 |
@@ -102,7 +115,7 @@ Main → Input / Renderer → Board（唯讀）
 | 階段 | 內容 | 狀態 |
 |---|---|---|
 | 2 | 資料結構、棋盤查詢、靜態預覽、自測 | 已寫，未在 Windows 驗證 |
-| 3 | 移動、跳躍、換手、判勝 | 未開始 |
-| 4 | 放牆幾何、BFS、提交 | 未開始 |
+| 3 | 移動、跳躍、換手、判勝 | Rules 已寫，未在 Windows 驗證；換手、判勝未開始 |
+| 4 | 放牆幾何、BFS、提交 | 幾何已寫，未在 Windows 驗證；BFS 為暫代（永遠回傳 1）；提交未開始 |
 | 5 | 鍵盤、預覽、局部重畫 | 未開始 |
 | 6 | 選單、暫停、重開、結束畫面 | 未開始 |

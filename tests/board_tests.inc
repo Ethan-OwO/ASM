@@ -419,6 +419,314 @@ ownerFailed:
     ret
 TestWallOwners ENDP
 
+; ---------- Rules：移動、跳躍、放牆（docs/TESTING.md 的 T05–T12、T16、T24） ----------
+.data
+    moveText      BYTE "Moves",0
+    jumpText      BYTE "Jumps",0
+    wallText      BYTE "Walls",0
+    ; 預期落點清單，順序不拘。格號 = 列 * BOARD_COLS + 欄
+    startMoves    DWORD 7 * BOARD_COLS + 4, 8 * BOARD_COLS + 3, 8 * BOARD_COLS + 5
+    t06Moves      DWORD 2 * BOARD_COLS + 4, 3 * BOARD_COLS + 3, 3 * BOARD_COLS + 5, 5 * BOARD_COLS + 4
+    t07Moves      DWORD 2 * BOARD_COLS + 4, 3 * BOARD_COLS + 3, 3 * BOARD_COLS + 5, 4 * BOARD_COLS + 3, 4 * BOARD_COLS + 5
+    t07bMoves     DWORD 2 * BOARD_COLS + 4, 3 * BOARD_COLS + 5, 4 * BOARD_COLS + 5
+    t24Moves      DWORD 2 * BOARD_COLS + 4, 3 * BOARD_COLS + 3, 3 * BOARD_COLS + 5
+    t08Moves      DWORD 6 * BOARD_COLS + 4, 7 * BOARD_COLS + 3, 7 * BOARD_COLS + 5, 8 * BOARD_COLS + 3, 8 * BOARD_COLS + 5
+    t16Moves      DWORD 8 * BOARD_COLS + 0
+
+.code
+; ==================================================
+; Procedure : PlaceFixture
+; 功能      : 初始化測試棋局並把兩位玩家放到指定格
+; 輸入      : pGame（局部棋局）、p1Cell、p2Cell
+; 輸出      : 無
+; 修改      : EAX、ECX、EDX、旗標，ESI 由 USES 保存
+; 副作用    : 只寫入 pGame
+; 演算法    : InitializeGame 後覆寫兩個 cellId
+; ==================================================
+PlaceFixture PROC USES esi, pGame:PTR GameState, p1Cell:DWORD, p2Cell:DWORD
+    invoke InitializeGame, pGame
+    mov esi, pGame
+    lea esi, [esi].GameState.players
+    mov eax, p1Cell
+    mov [esi].PlayerState.cellId, eax
+    add esi, SIZEOF PlayerState
+    mov eax, p2Cell
+    mov [esi].PlayerState.cellId, eax
+    ret
+PlaceFixture ENDP
+
+; ==================================================
+; Procedure : ExpectMoves
+; 功能      : 比對 BuildLegalMoves 的結果與預期落點集合，並逐一跑 ValidateMove
+; 輸入      : pGame、playerId、pExpected 指向 DWORD 陣列、expectedCount
+; 輸出      : EAX = 1 通過，0 失敗
+; 修改      : EAX、ECX、EDX、旗標，EBX、ESI、EDI 由 USES 保存
+; 副作用    : 無
+; 演算法    : 數量相同且每個預期格都在結果裡，兩邊又都不重複，
+;             所以兩個集合相等。每個預期格另外要被 ValidateMove 接受
+; ==================================================
+ExpectMoves PROC USES ebx esi edi, pGame:PTR GameState, playerId:DWORD, pExpected:PTR DWORD, expectedCount:DWORD
+    LOCAL moves[MAX_MOVES]:DWORD, moveCount:DWORD
+
+    invoke BuildLegalMoves, pGame, playerId, ADDR moves
+    cmp eax, expectedCount
+    jne expectFailed
+    mov moveCount, eax
+    mov esi, pExpected
+    lea edi, moves
+    xor ebx, ebx
+nextExpected:
+    cmp ebx, expectedCount
+    jae expectPassed
+    mov edx, [esi+ebx*TYPE DWORD]
+    mov ecx, moveCount
+searchExpected:
+    test ecx, ecx
+    jz expectFailed
+    dec ecx
+    cmp [edi+ecx*TYPE DWORD], edx
+    jne searchExpected
+    invoke ValidateMove, pGame, playerId, edx
+    cmp eax, RESULT_OK
+    jne expectFailed
+    inc ebx
+    jmp nextExpected
+expectPassed:
+    mov eax, 1
+    ret
+expectFailed:
+    xor eax, eax
+    ret
+ExpectMoves ENDP
+
+; ==================================================
+; Procedure : ExpectWall
+; 功能      : 檢查 ValidateWall 回傳指定結果碼
+; 輸入      : pGame、playerId、gridRow、gridCol、wallKind、expected
+; 輸出      : EAX = 1 相符，0 不符
+; 修改      : EAX、ECX、EDX、旗標
+; 副作用    : 無
+; 演算法    : 呼叫後比較 EAX
+; ==================================================
+ExpectWall PROC, pGame:PTR GameState, playerId:DWORD, gridRow:DWORD, gridCol:DWORD, wallKind:DWORD, expected:DWORD
+    invoke ValidateWall, pGame, playerId, gridRow, gridCol, wallKind
+    cmp eax, expected
+    sete al
+    movzx eax, al
+    ret
+ExpectWall ENDP
+
+; ==================================================
+; Procedure : TestMoves
+; 功能      : 一般移動與 ValidateMove 的拒絕情況（T05、T06）
+; 輸入      : 無
+; 輸出      : EAX = 1 通過，0 失敗
+; 修改      : EAX、ECX、EDX、旗標，ESI 由 USES 保存
+; 副作用    : 只使用局部棋局
+; 演算法    : 開局 P2 在底邊只有 3 步；P1 (3,4) 面對 P2 (4,4) 只能直跳，
+;             不能踩對手、不能斜走，玩家編號與格號越界都拒絕
+; ==================================================
+TestMoves PROC USES esi
+    LOCAL fixture:GameState
+
+    lea esi, fixture
+    invoke InitializeGame, esi
+    invoke ExpectMoves, esi, PLAYER_TWO, OFFSET startMoves, LENGTHOF startMoves
+    test eax, eax
+    jz movesFailed
+
+    invoke PlaceFixture, esi, 3 * BOARD_COLS + 4, 4 * BOARD_COLS + 4
+    invoke ExpectMoves, esi, PLAYER_ONE, OFFSET t06Moves, LENGTHOF t06Moves
+    test eax, eax
+    jz movesFailed
+    invoke ValidateMove, esi, PLAYER_ONE, 4 * BOARD_COLS + 4
+    cmp eax, ERR_ILLEGAL_MOVE
+    jne movesFailed
+    invoke ValidateMove, esi, PLAYER_ONE, 4 * BOARD_COLS + 3
+    cmp eax, ERR_ILLEGAL_MOVE
+    jne movesFailed
+    invoke ValidateMove, esi, PLAYER_ONE, 4 * BOARD_COLS + 5
+    cmp eax, ERR_ILLEGAL_MOVE
+    jne movesFailed
+    invoke ValidateMove, esi, PLAYER_ONE, 3 * BOARD_COLS + 4
+    cmp eax, ERR_ILLEGAL_MOVE
+    jne movesFailed
+    invoke ValidateMove, esi, PLAYER_ONE, NO_CELL
+    cmp eax, ERR_ILLEGAL_MOVE
+    jne movesFailed
+    invoke ValidateMove, esi, PLAYER_ONE, CELL_COUNT
+    cmp eax, ERR_ILLEGAL_MOVE
+    jne movesFailed
+    invoke ValidateMove, esi, MAX_PLAYERS, 2 * BOARD_COLS + 4
+    cmp eax, ERR_BAD_PLAYER
+    jne movesFailed
+    mov eax, 1
+    ret
+movesFailed:
+    xor eax, eax
+    ret
+TestMoves ENDP
+
+; ==================================================
+; Procedure : TestJumps
+; 功能      : 直跳、側跳、隔牆與邊界（T07、T24、T08、T16）
+; 輸入      : 無
+; 輸出      : EAX = 1 通過，0 失敗
+; 修改      : EAX、ECX、EDX、旗標，ESI、EDI 由 USES 保存
+; 副作用    : 只使用局部棋局
+; 演算法    : 每個局面用 WriteWall 擺牆，再比對完整落點集合
+; ==================================================
+TestJumps PROC USES esi edi
+    LOCAL fixture:GameState
+
+    lea esi, fixture
+    lea edi, [esi].GameState.wallAt
+
+    ; T07：對手後方有牆 → 兩側跳；再加 V(3,3) 擋住左側跳
+    invoke PlaceFixture, esi, 3 * BOARD_COLS + 4, 4 * BOARD_COLS + 4
+    invoke WriteWall, edi, 4, 4, WALL_HORIZONTAL
+    invoke ExpectMoves, esi, PLAYER_ONE, OFFSET t07Moves, LENGTHOF t07Moves
+    test eax, eax
+    jz jumpsFailed
+    invoke WriteWall, edi, 3, 3, WALL_VERTICAL
+    invoke ExpectMoves, esi, PLAYER_ONE, OFFSET t07bMoves, LENGTHOF t07bMoves
+    test eax, eax
+    jz jumpsFailed
+
+    ; T24：兩人之間有牆 → 第一步就被擋，沒有任何跳躍
+    invoke PlaceFixture, esi, 3 * BOARD_COLS + 4, 4 * BOARD_COLS + 4
+    invoke WriteWall, edi, 3, 4, WALL_HORIZONTAL
+    invoke ExpectMoves, esi, PLAYER_ONE, OFFSET t24Moves, LENGTHOF t24Moves
+    test eax, eax
+    jz jumpsFailed
+
+    ; T08：對手在底邊 → 邊界視同牆，兩側跳都落在目標列
+    invoke PlaceFixture, esi, 7 * BOARD_COLS + 4, 8 * BOARD_COLS + 4
+    invoke ExpectMoves, esi, PLAYER_ONE, OFFSET t08Moves, LENGTHOF t08Moves
+    test eax, eax
+    jz jumpsFailed
+
+    ; T16：P1 被 H(5,0)、V(6,0) 圍住，只能直跳過 P2 到 (8,0)
+    invoke PlaceFixture, esi, 6 * BOARD_COLS + 0, 7 * BOARD_COLS + 0
+    invoke WriteWall, edi, 5, 0, WALL_HORIZONTAL
+    invoke WriteWall, edi, 6, 0, WALL_VERTICAL
+    invoke ExpectMoves, esi, PLAYER_ONE, OFFSET t16Moves, LENGTHOF t16Moves
+    ret
+jumpsFailed:
+    xor eax, eax
+    ret
+TestJumps ENDP
+
+; ==================================================
+; Procedure : TestWalls
+; 功能      : 放牆的範圍、方向、庫存、重疊與交叉（T10、T11、T12）
+; 輸入      : 無
+; 輸出      : EAX = 1 通過，0 失敗
+; 修改      : EAX、ECX、EDX、旗標，ESI、EDI 由 USES 保存
+; 副作用    : 只使用局部棋局
+; 演算法    : 逐一比對 ValidateWall 的結果碼，最後確認驗證沒有寫入棋局。
+;             路徑檢查（T14、T15）等 HasPathToGoal 實作後再補
+; ==================================================
+TestWalls PROC USES esi edi
+    LOCAL fixture:GameState
+
+    lea esi, fixture
+    lea edi, [esi].GameState.wallAt
+    invoke InitializeGame, esi
+
+    ; 範圍、方向、玩家編號；邊上的錨點合法
+    invoke ExpectWall, esi, PLAYER_ONE, WALL_ROWS, 0, WALL_HORIZONTAL, ERR_WALL_RANGE
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_ONE, 0, WALL_COLS, WALL_VERTICAL, ERR_WALL_RANGE
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_ONE, -1, 0, WALL_HORIZONTAL, ERR_WALL_RANGE
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_ONE, 0, 0, WALL_NONE, ERR_WALL_KIND
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_ONE, 0, 0, WALL_VERTICAL + 1, ERR_WALL_KIND
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, MAX_PLAYERS, 0, 0, WALL_HORIZONTAL, ERR_BAD_PLAYER
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_ONE, 0, 0, WALL_HORIZONTAL, RESULT_OK
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_TWO, WALL_ROWS - 1, WALL_COLS - 1, WALL_VERTICAL, RESULT_OK
+    test eax, eax
+    jz wallsFailed
+
+    ; T12：庫存 0 拒絕，且不下溢
+    lea edx, [esi].GameState.players
+    mov [edx].PlayerState.remainingWalls, 0
+    invoke ExpectWall, esi, PLAYER_ONE, 0, 0, WALL_HORIZONTAL, ERR_NO_WALLS_LEFT
+    test eax, eax
+    jz wallsFailed
+    lea edx, [esi].GameState.players
+    cmp [edx].PlayerState.remainingWalls, 0
+    jne wallsFailed
+    mov [edx].PlayerState.remainingWalls, INITIAL_WALL_COUNT
+
+    ; T10、T11：已有 H(3,3)
+    invoke WriteWall, edi, 3, 3, WALL_HORIZONTAL
+    invoke ExpectWall, esi, PLAYER_ONE, 3, 3, WALL_HORIZONTAL, ERR_WALL_OCCUPIED
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_ONE, 3, 3, WALL_VERTICAL, ERR_WALL_OCCUPIED
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_ONE, 3, 4, WALL_HORIZONTAL, ERR_WALL_OVERLAP
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_ONE, 3, 2, WALL_HORIZONTAL, ERR_WALL_OVERLAP
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_ONE, 3, 5, WALL_HORIZONTAL, RESULT_OK
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_ONE, 3, 4, WALL_VERTICAL, RESULT_OK
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_ONE, 4, 4, WALL_VERTICAL, RESULT_OK
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_ONE, 2, 3, WALL_VERTICAL, RESULT_OK
+    test eax, eax
+    jz wallsFailed
+    ; 驗證通過也不能寫進棋局
+    invoke GetWallAt, edi, 3, 5
+    cmp eax, WALL_NONE
+    jne wallsFailed
+    lea edx, [esi].GameState.players
+    cmp [edx].PlayerState.remainingWalls, INITIAL_WALL_COUNT
+    jne wallsFailed
+
+    ; T10：已有 V(3,3)
+    invoke InitializeGame, esi
+    invoke WriteWall, edi, 3, 3, WALL_VERTICAL
+    invoke ExpectWall, esi, PLAYER_TWO, 3, 3, WALL_HORIZONTAL, ERR_WALL_OCCUPIED
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_TWO, 4, 3, WALL_VERTICAL, ERR_WALL_OVERLAP
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_TWO, 2, 3, WALL_VERTICAL, ERR_WALL_OVERLAP
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_TWO, 5, 3, WALL_VERTICAL, RESULT_OK
+    test eax, eax
+    jz wallsFailed
+    invoke ExpectWall, esi, PLAYER_TWO, 3, 4, WALL_HORIZONTAL, RESULT_OK
+    ret
+wallsFailed:
+    xor eax, eax
+    ret
+TestWalls ENDP
+
 ; ==================================================
 ; Procedure : ReportBoardTest
 ; 功能      : 列印單一測試群組的結果
@@ -442,7 +750,7 @@ ReportBoardTest ENDP
 
 ; ==================================================
 ; Procedure : RunBoardTests
-; 功能      : 執行 Phase 2 的六組自我測試
+; 功能      : 執行 Board 與 Rules 的九組自我測試
 ; 輸入      : 無
 ; 輸出      : 無
 ; 修改      : EAX、ECX、EDX、旗標
@@ -463,6 +771,13 @@ RunBoardTests PROC
     invoke ReportBoardTest, OFFSET anchorText, eax
     call TestWallOwners
     invoke ReportBoardTest, OFFSET ownerText, eax
+    call Crlf
+    call TestMoves
+    invoke ReportBoardTest, OFFSET moveText, eax
+    call TestJumps
+    invoke ReportBoardTest, OFFSET jumpText, eax
+    call TestWalls
+    invoke ReportBoardTest, OFFSET wallText, eax
     call Crlf
     ret
 RunBoardTests ENDP
