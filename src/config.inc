@@ -81,7 +81,29 @@ GameState STRUCT
     wallAt          BYTE WALL_COUNT DUP(?)   ; 方向，供查邊與路徑搜尋
     wallOwner       BYTE WALL_COUNT DUP(?)   ; 玩家代號，只供正式牆配色
 GameState ENDS
+; Input 介面模式與命令碼（Phase 5 / Phase 6 共用）
+MODE_MOVE           EQU 0
+MODE_WALL           EQU 1
 
+CMD_NONE            EQU 0
+CMD_UP              EQU 1
+CMD_RIGHT           EQU 2
+CMD_DOWN            EQU 3
+CMD_LEFT            EQU 4
+CMD_CONFIRM         EQU 5       ; Enter
+CMD_TOGGLE_WALL     EQU 6       ; F：進入或切回放牆模式
+CMD_ROTATE_WALL     EQU 7       ; R：旋轉水平/垂直方向
+CMD_CANCEL          EQU 8       ; Esc：放牆模式取消退回移動，移動模式觸發暫停
+CMD_NEW_GAME        EQU 9       ; N：新局（暫停/結束畫面）
+CMD_MAIN_MENU       EQU 10      ; M：主選單（暫停/結束畫面）
+CMD_QUIT            EQU 11      ; Q：離開遊戲（暫停/結束畫面）
+
+SelectionState STRUCT
+    mode            DWORD ?     ; MODE_MOVE 或 MODE_WALL
+    cursorRow       DWORD ?     ; 移動模式 0..BOARD_ROWS-1；放牆模式 0..WALL_ROWS-1
+    cursorCol       DWORD ?     ; 移動模式 0..BOARD_COLS-1；放牆模式 0..WALL_COLS-1
+    wallKind        DWORD ?     ; WALL_HORIZONTAL 或 WALL_VERTICAL
+SelectionState ENDS
 ; Console 主配置及小視窗共用間隙。座標由左上角、棋格大小與間距推導。
 TILE_W              EQU 6
 TILE_H              EQU 3
