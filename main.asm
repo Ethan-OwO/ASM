@@ -21,8 +21,8 @@ main PROC
 IF RUN_BOARD_TESTS
     call RunBoardTests
 ENDIF
+    call WaitMsg        ; 先等使用者按鍵，雙擊 exe 時視窗才不會關掉
     exit
-    call WaitMsg
 main ENDP
 
 ; 依相依順序引入：被呼叫的模組放在前面。各模組之間不互相 INCLUDE。
