@@ -68,7 +68,7 @@ docs/                 架構規格與測試案例
 |---|---|---|
 | 2 | 資料結構、棋盤查詢、自測 | 已寫 |
 | 3 | 移動、跳躍、換手、判勝 | 已寫 |
-| 4 | 放牆幾何、BFS、提交 | 幾何與提交已寫；BFS 目前為暫代（永遠回傳可達） |
+| 4 | 放牆幾何、BFS、提交 | 幾何、BFS 與提交已寫 |
 | 5 | 鍵盤操作、預覽、局部重畫 | 未開始 |
 | 6 | 選單、暫停、重開、結束畫面 | 主選單、勝者畫面已寫 |
 
@@ -76,12 +76,12 @@ docs/                 架構規格與測試案例
 
 ## 測試
 
-`src/config.inc` 中 `RUN_BOARD_TESTS EQU 1`（預設）時，`main.exe` 啟動會先印出十二組自測結果：
+`src/config.inc` 中 `RUN_BOARD_TESTS EQU 1`（預設）時，`main.exe` 啟動會先印出十三組自測結果。BFS 包含雙人和四人路徑檢查。
 
 ```text
   [PASS] Reset  [PASS] Cells  [PASS] Edges
   [PASS] Goal rows  [PASS] Wall spans  [PASS] Owners
-  [PASS] Moves  [PASS] Jumps  [PASS] Walls
+  [PASS] Moves  [PASS] Jumps  [PASS] Walls  [PASS] BFS
   [PASS] 4P setup  [PASS] Crowd jumps  [PASS] Actions
 ```
 

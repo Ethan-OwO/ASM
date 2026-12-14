@@ -43,6 +43,7 @@ INCLUDE src\ui\menu.inc
 ; Match: the game loop that connects action sources to GameManager
 INCLUDE src\app\match.inc
 IF RUN_BOARD_TESTS
+    INCLUDE tests\path_tests.inc
     INCLUDE tests\board_tests.inc
 ENDIF
 
