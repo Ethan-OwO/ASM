@@ -1,0 +1,26 @@
+# 改到下列路徑的 PR 會自動請對應的人 review。
+# 規則由上往下讀，後面符合的規則會覆蓋前面的。
+# TODO：組員 GitHub 帳號確定後，把 @Ethan-OwO 換成負責人的帳號。
+
+# 預設：所有檔案都請組長看
+*                   @Ethan-OwO
+
+# 核心資料、入口、建置
+main.asm            @Ethan-OwO
+config.inc          @Ethan-OwO
+model.inc           @Ethan-OwO
+game.inc            @Ethan-OwO
+make.bat            @Ethan-OwO
+
+# 規則與 BFS（Phase 3、4 新增）
+rules.inc           @Ethan-OwO
+path.inc            @Ethan-OwO
+
+# 畫面、輸入與測試
+console.inc         @Ethan-OwO
+board_tests.inc     @Ethan-OwO
+TESTING.md          @Ethan-OwO
+tests/              @Ethan-OwO
+
+# repo 設定
+.github/            @Ethan-OwO
