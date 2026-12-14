@@ -115,7 +115,9 @@ GameState ENDS
 ACTION_NONE         EQU 0
 ACTION_MOVE         EQU 1       ; uses actCell
 ACTION_WALL         EQU 2       ; uses actRow, actCol, actWall
-ACTION_QUIT         EQU 3       ; leave the game, back to the main menu
+ACTION_QUIT         EQU 3       ; leave the match, back to the main menu
+ACTION_NEW_GAME     EQU 4       ; restart the current match
+ACTION_EXIT_APP     EQU 5       ; quit the application
 
 GameAction STRUCT
     actKind         DWORD ?
@@ -198,6 +200,7 @@ DrawBoard          PROTO, pGame:PTR GameState
 DrawSelection      PROTO, pGame:PTR GameState, pSel:PTR SelectionState
 DrawBoardSelection PROTO, pGame:PTR GameState, pSel:PTR SelectionState
 ShowMainMenu       PROTO
+ShowPauseMenu      PROTO
 RunMatch           PROTO, mode:DWORD
 IF RUN_BOARD_TESTS
     RunBoardTests PROTO

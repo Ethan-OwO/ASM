@@ -29,6 +29,12 @@
     wallKeys        BYTE "F     Wall      R      Rotate",0
     cancelKeys      BYTE "Esc   Cancel / Pause",0
     noViewText      BYTE "Console too small or unavailable. Enlarge and restart.",0
+    errIllegalMove  BYTE "Illegal move: pick a green [ ] cell.",0
+    errNoWalls      BYTE "No walls remaining.",0
+    errWallOccupied BYTE "Invalid wall: anchor is already occupied.",0
+    errWallOverlap  BYTE "Invalid wall: overlaps an adjacent wall.",0
+    errWallBlocks   BYTE "Invalid wall: blocks a player's path to goal.",0
+    errBadAction    BYTE "Action rejected.",0
 
 .code
 ; ChooseLayout - pick the full or the small layout for the visible window
@@ -611,3 +617,50 @@ DrawBoardSelection PROC USES edi, pGame:PTR GameState, pSel:PTR SelectionState
 boardSelectionDone:
     ret
 DrawBoardSelection ENDP
+
+; DrawActionMessage - print a brief error message at the footer after a rejected action
+; in:  errCode (ERR_* from config.inc)
+; out: none
+; clobbers: eax, ecx, edx, flags
+DrawActionMessage PROC USES edi, errCode:DWORD
+    mov eax, errCode
+    cmp eax, RESULT_OK
+    je messageDone
+    lea edx, errBadAction
+    cmp eax, ERR_ILLEGAL_MOVE
+    jne checkErrNoWalls
+    lea edx, errIllegalMove
+    jmp printErrMsg
+checkErrNoWalls:
+    cmp eax, ERR_NO_WALLS_LEFT
+    jne checkErrOccupied
+    lea edx, errNoWalls
+    jmp printErrMsg
+checkErrOccupied:
+    cmp eax, ERR_WALL_OCCUPIED
+    jne checkErrOverlap
+    lea edx, errWallOccupied
+    jmp printErrMsg
+checkErrOverlap:
+    cmp eax, ERR_WALL_OVERLAP
+    jne checkErrBlocks
+    lea edx, errWallOverlap
+    jmp printErrMsg
+checkErrBlocks:
+    cmp eax, ERR_WALL_BLOCKS_PATH
+    jne printErrMsg
+    lea edx, errWallBlocks
+printErrMsg:
+    push edx
+    call GetTextColor
+    movzx edi, al
+    pop edx
+    invoke PrintAt, ORIGIN_X, footerY, COLOR_INVALID, edx
+    mov eax, footerY
+    inc eax
+    invoke PositionAt, 0, eax
+    mov eax, edi
+    call SetTextColor
+messageDone:
+    ret
+DrawActionMessage ENDP

@@ -263,14 +263,22 @@ readActionLoop:
     mov ebx, eax
     cmp ebx, CMD_CONFIRM
     je confirmSelection
-    cmp ebx, CMD_QUIT
-    je quitSelection
 
     invoke UpdateSelection, ADDR sel, ebx
     test eax, eax
     jnz redrawSelection
     cmp ebx, CMD_CANCEL
+    jne readActionLoop
+
+    call ShowPauseMenu
+    cmp eax, CMD_NEW_GAME
+    je newGameSelection
+    cmp eax, CMD_MAIN_MENU
     je quitSelection
+    cmp eax, CMD_QUIT
+    je exitAppSelection
+    ; CMD_CANCEL resumes play: redraw board and selection cleanly
+    invoke DrawBoardSelection, esi, ADDR sel
     jmp readActionLoop
 
 redrawSelection:
@@ -295,7 +303,15 @@ confirmWall:
     mov [edi].GameAction.actWall, eax
     ret
 
+newGameSelection:
+    mov [edi].GameAction.actKind, ACTION_NEW_GAME
+    ret
+
 quitSelection:
     mov [edi].GameAction.actKind, ACTION_QUIT
+    ret
+
+exitAppSelection:
+    mov [edi].GameAction.actKind, ACTION_EXIT_APP
     ret
 ReadLocalAction ENDP

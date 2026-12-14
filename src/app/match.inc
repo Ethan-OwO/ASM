@@ -8,7 +8,6 @@
 ;   online     own seat SOURCE_LOCAL, other seats SOURCE_REMOTE
 .data
     playerSource    DWORD MAX_PLAYERS DUP(SOURCE_LOCAL)
-    winnerText      BYTE "  Winner: P",0
 
 .code
 ; GetNextAction - get the next action from the current player's source
@@ -36,38 +35,56 @@ GetNextAction ENDP
 
 ; RunMatch - play one game until someone wins or the player quits
 ; in:  mode (MODE_LOCAL_2P; other modes return at once for now)
-; out: none
+; out: EAX = MODE_QUIT to exit the application, or nonzero to return to main menu
 ; clobbers: eax, ecx, edx, flags
 RunMatch PROC, mode:DWORD
-    LOCAL action:GameAction
+    LOCAL action:GameAction, lastError:DWORD
     ; illegal actions leave the game unchanged; the same player is simply asked again
 
     cmp mode, MODE_LOCAL_2P
-    jne matchDone
+    jne backToMenu
     mov ecx, MAX_PLAYERS
 setSource:
     mov playerSource[ecx*TYPE DWORD - TYPE DWORD], SOURCE_LOCAL
     loop setSource
+
+startNewGame:
+    mov lastError, RESULT_OK
     invoke InitializeGame, ADDR gameData, PLAYERS_2P
 
 matchLoop:
     invoke DrawBoard, ADDR gameData
+    cmp lastError, RESULT_OK
+    je askAction
+    invoke DrawActionMessage, lastError
+askAction:
     invoke GetNextAction, ADDR gameData, ADDR action
+    mov lastError, RESULT_OK
+    cmp action.actKind, ACTION_NEW_GAME
+    je startNewGame
     cmp action.actKind, ACTION_QUIT
-    je matchDone
+    je backToMenu
+    cmp action.actKind, ACTION_EXIT_APP
+    je exitApp
     invoke ApplyAction, ADDR gameData, ADDR action
+    mov lastError, eax
     ; online: if EAX = RESULT_OK and the mover is SOURCE_LOCAL, send the action to the peer here
     cmp gameData.winner, NO_PLAYER
     je matchLoop
 
     invoke DrawBoard, ADDR gameData
-    mov edx, OFFSET winnerText
-    call WriteString
-    mov eax, gameData.winner
-    inc eax                     ; ids start at 0; the screen shows P1, P2
-    call WriteDec
-    call Crlf
-    call WaitMsg
-matchDone:
+    invoke ShowGameOverMenu, gameData.winner
+    cmp eax, CMD_NEW_GAME
+    je startNewGame
+    cmp eax, CMD_QUIT
+    je exitApp
+backToMenu:
+    mov eax, 1
+    ret
+exitApp:
+    mov eax, COLOR_TEXT
+    call SetTextColor
+    call Clrscr
+    mov eax, MODE_QUIT
     ret
 RunMatch ENDP
