@@ -1,0 +1,43 @@
+# MASM、LINK 和 WinDbg 產物
+*.[Ee][Xx][Ee]
+*.[Oo][Bb][Jj]
+*.[Pp][Dd][Bb]
+*.[Ii][Ll][Kk]
+*.[Ll][Ss][Tt]
+*.[Mm][Aa][Pp]
+*.[Ee][Rr][Rr]
+*.[Dd][Mm][Pp]
+/build/
+/Debug/
+/Release/
+
+# macOS、Windows 及編輯器暫存檔
+.DS_Store
+._*
+__MACOSX/
+.AppleDouble/
+Thumbs.db
+Desktop.ini
+.vs/
+*.swp
+*.swo
+*~
+*.tmp
+*.temp
+*.bak
+*.log
+~$*
+__pycache__/
+*.pyc
+/tmp/
+/temp/
+
+# 參考錄影與擷取用暫存資料。保留 tests/ 的棋譜和文件連結的 PDF。
+*.[Mm][Pp]4
+*.[Mm][Oo][Vv]
+*.[Mm]4[Vv]
+*.[Aa][Vv][Ii]
+*.[Mm][Kk][Vv]
+*.[Ww][Ee][Bb][Mm]
+/frames/
+/output/frames/

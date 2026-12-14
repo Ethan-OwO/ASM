@@ -1,0 +1,7 @@
+# 保留課程檔案原有的位元組和換行格式。
+*.asm -text
+*.inc -text
+*.bat -text
+
+# PDF 內容含 ASCII 編碼的影格，避免 Git 將它當成文字轉換換行。
+*.pdf binary
