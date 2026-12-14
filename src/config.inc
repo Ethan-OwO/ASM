@@ -135,6 +135,17 @@ MODE_LOCAL_2P       EQU 1
 MODE_LOCAL_4P       EQU 2       ; not available yet
 MODE_ONLINE         EQU 3       ; not available yet
 
+; UI input mode and cursor selection (shared by Input and Renderer)
+MODE_MOVE           EQU 0
+MODE_WALL           EQU 1
+
+SelectionState STRUCT
+    mode            DWORD ?     ; MODE_MOVE or MODE_WALL
+    cursorRow       DWORD ?     ; 0..BOARD_ROWS-1 in move mode; 0..WALL_ROWS-1 in wall mode
+    cursorCol       DWORD ?     ; 0..BOARD_COLS-1 in move mode; 0..WALL_COLS-1 in wall mode
+    wallKind        DWORD ?     ; WALL_HORIZONTAL or WALL_VERTICAL
+SelectionState ENDS
+
 ; Console layout (full and small share the gaps). Positions derive from origin, tile size and gap.
 TILE_W              EQU 6
 TILE_H              EQU 3

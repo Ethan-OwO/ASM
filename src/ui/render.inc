@@ -5,18 +5,26 @@
     panelX          DWORD ?
     footerY         DWORD ?
     boardTitle      BYTE "CROSSGRID",0
-    previewTitle    BYTE "PHASE 2   /   LOCAL 2P PREVIEW",0
+    previewTitle    BYTE "LOCAL 2P MATCH",0
     playerOneTag    BYTE "P1",0
     playerTwoTag    BYTE "P2",0
     redTitle        BYTE "P1   RED    /  GOAL ROW ",0
     blueTitle       BYTE "P2   BLUE   /  GOAL ROW ",0
-    redTurn         BYTE "TURN   >  P1  RED",0
+    redTurn         BYTE "TURN   >  P1  RED ",0
     blueTurn        BYTE "TURN   >  P2  BLUE",0
+    redWinner       BYTE "WINNER >  P1  RED ",0
+    blueWinner      BYTE "WINNER >  P2  BLUE",0
     stockLabel      BYTE "     Walls  ",0
+    stockPad        BYTE "  ",0
+    moveHintFull    BYTE "[  ]",0
+    moveHintSmall   BYTE "[]",0
+    cursorLeftTag   BYTE ">",0
+    cursorRightTag  BYTE "<",0
+    cursorSmallTag  BYTE "><",0
     fixedLabel      BYTE ".    Anchor    == ||  Fixed",0
-    validLabel      BYTE "[ ]  Move      --  Valid wall",0
+    validLabel      BYTE "[ ]  Move      -- : Valid wall",0
     invalidLabel    BYTE "!!   Invalid wall preview",0
-    keysTitle       BYTE "CONTROLS   /   NOT ACTIVE",0
+    keysTitle       BYTE "CONTROLS",0
     moveKeys        BYTE "WASD  Select    Enter  Confirm",0
     wallKeys        BYTE "F     Wall      R      Rotate",0
     cancelKeys      BYTE "Esc   Cancel / Pause",0
@@ -324,7 +332,168 @@ nextWall:
     ret
 DrawWalls ENDP
 
-; DrawStatus - side panel: turn, goals, wall stock, controls
+; DrawMoveHints - highlight all legal move targets for the active player
+; in:  pGame (read only)
+; out: none
+; clobbers: eax, ecx, edx, flags
+DrawMoveHints PROC USES ebx esi edi, pGame:PTR GameState
+    LOCAL moves[MAX_MOVES]:DWORD, moveCount:DWORD, gridRow:DWORD, gridCol:DWORD
+
+    mov esi, pGame
+    cmp [esi].GameState.winner, NO_PLAYER
+    jne hintsDone
+    mov ebx, [esi].GameState.currentPlayer
+    invoke BuildLegalMoves, esi, ebx, ADDR moves
+    mov moveCount, eax
+    xor ebx, ebx
+drawHintLoop:
+    cmp ebx, moveCount
+    jae hintsDone
+    mov edi, moves[ebx*TYPE DWORD]
+    invoke IndexToCell, edi, ADDR gridRow, ADDR gridCol
+    test eax, eax
+    jz nextHint
+    invoke GridToScreen, gridRow, gridCol
+    mov ecx, tileHeight
+    shr ecx, 1
+    add edx, ecx
+    cmp tileWidth, 4
+    jb drawSmallHint
+    inc eax
+    invoke PrintAt, eax, edx, COLOR_VALID, ADDR moveHintFull
+    jmp nextHint
+drawSmallHint:
+    invoke PrintAt, eax, edx, COLOR_VALID, ADDR moveHintSmall
+nextHint:
+    inc ebx
+    jmp drawHintLoop
+hintsDone:
+    ret
+DrawMoveHints ENDP
+
+; DrawMoveCursor - draw cursor brackets around the selected cell in move mode
+; in:  pGame (read only), pSel (SelectionState)
+; out: none
+; clobbers: eax, ecx, edx, flags
+DrawMoveCursor PROC USES ebx esi edi, pGame:PTR GameState, pSel:PTR SelectionState
+    mov esi, pSel
+    test esi, esi
+    jz cursorDone
+    cmp [esi].SelectionState.mode, MODE_MOVE
+    jne cursorDone
+    mov eax, pGame
+    cmp [eax].GameState.winner, NO_PLAYER
+    jne cursorDone
+    mov ebx, [esi].SelectionState.cursorRow
+    mov edi, [esi].SelectionState.cursorCol
+    invoke IsInsideBoard, ebx, edi
+    test eax, eax
+    jz cursorDone
+    invoke GridToScreen, ebx, edi
+    mov ecx, tileHeight
+    shr ecx, 1
+    add edx, ecx
+    mov ebx, eax
+    mov edi, edx
+    cmp tileWidth, 4
+    jb drawSmallCursor
+    invoke PrintAt, ebx, edi, COLOR_TITLE, ADDR cursorLeftTag
+    mov eax, ebx
+    add eax, tileWidth
+    dec eax
+    invoke PrintAt, eax, edi, COLOR_TITLE, ADDR cursorRightTag
+    ret
+drawSmallCursor:
+    invoke CellToIndex, [esi].SelectionState.cursorRow, [esi].SelectionState.cursorCol
+    invoke GetPlayerAt, pGame, eax
+    cmp eax, NO_PLAYER
+    jne cursorDone
+    invoke PrintAt, ebx, edi, COLOR_TITLE, ADDR cursorSmallTag
+cursorDone:
+    ret
+DrawMoveCursor ENDP
+
+; DrawWallPreview - draw a wall preview coloured by ValidateWall result
+; in:  pGame (read only), pSel (SelectionState)
+; out: none
+; clobbers: eax, ecx, edx, flags
+DrawWallPreview PROC USES ebx esi edi, pGame:PTR GameState, pSel:PTR SelectionState
+    LOCAL previewInk:DWORD, previewGlyph:DWORD
+
+    mov esi, pSel
+    test esi, esi
+    jz previewDone
+    cmp [esi].SelectionState.mode, MODE_WALL
+    jne previewDone
+    mov edi, pGame
+    cmp [edi].GameState.winner, NO_PLAYER
+    jne previewDone
+    mov ebx, [esi].SelectionState.cursorRow
+    mov ecx, [esi].SelectionState.cursorCol
+    invoke IsInsideAnchor, ebx, ecx
+    test eax, eax
+    jz previewDone
+
+    mov eax, [edi].GameState.currentPlayer
+    mov ecx, [esi].SelectionState.cursorCol
+    mov edx, [esi].SelectionState.wallKind
+    invoke ValidateWall, edi, eax, ebx, ecx, edx
+    cmp eax, RESULT_OK
+    jne invalidPreview
+    mov previewInk, COLOR_VALID
+    mov previewGlyph, '-'
+    cmp [esi].SelectionState.wallKind, WALL_VERTICAL
+    jne drawPreviewSpan
+    mov previewGlyph, ':'
+    jmp drawPreviewSpan
+
+invalidPreview:
+    mov previewInk, COLOR_INVALID
+    mov previewGlyph, '!'
+
+drawPreviewSpan:
+    invoke GridToScreen, ebx, [esi].SelectionState.cursorCol
+    cmp [esi].SelectionState.wallKind, WALL_HORIZONTAL
+    jne previewVertical
+    add edx, tileHeight
+    mov ecx, tileWidth
+    lea ecx, [ecx*2 + GAP_W]
+    invoke PaintBlock, eax, edx, ecx, GAP_H, previewInk, previewGlyph
+    ret
+previewVertical:
+    cmp [esi].SelectionState.wallKind, WALL_VERTICAL
+    jne previewDone
+    add eax, tileWidth
+    mov ecx, tileHeight
+    lea ecx, [ecx*2 + GAP_H]
+    invoke PaintBlock, eax, edx, GAP_W, ecx, previewInk, previewGlyph
+previewDone:
+    ret
+DrawWallPreview ENDP
+
+; DrawSelection - draw hints, move cursor or wall preview for the current selection
+; in:  pGame (read only), pSel (SelectionState; may be NULL)
+; out: none
+; clobbers: eax, ecx, edx, flags
+DrawSelection PROC, pGame:PTR GameState, pSel:PTR SelectionState
+    mov eax, pSel
+    test eax, eax
+    jz selectionDone
+    mov edx, pGame
+    cmp [edx].GameState.winner, NO_PLAYER
+    jne selectionDone
+    cmp [eax].SelectionState.mode, MODE_WALL
+    je showWallPreview
+    invoke DrawMoveHints, pGame
+    invoke DrawMoveCursor, pGame, pSel
+    ret
+showWallPreview:
+    invoke DrawWallPreview, pGame, pSel
+selectionDone:
+    ret
+DrawSelection ENDP
+
+; DrawStatus - side panel: turn/winner, goals, wall stock, legend, controls
 ; in:  pGame (read only)
 ; out: none
 ; clobbers: eax, ecx, edx, flags
@@ -332,6 +501,17 @@ DrawStatus PROC USES esi edi, pGame:PTR GameState
     mov esi, pGame
     lea edi, [esi].GameState.players
     invoke PrintAt, panelX, 0, COLOR_TITLE, ADDR previewTitle
+    mov eax, [esi].GameState.winner
+    cmp eax, NO_PLAYER
+    je showActiveTurn
+    cmp eax, PLAYER_ONE
+    jne showBlueWinner
+    invoke PrintAt, panelX, ORIGIN_Y, COLOR_P1, ADDR redWinner
+    jmp showStocks
+showBlueWinner:
+    invoke PrintAt, panelX, ORIGIN_Y, COLOR_P2, ADDR blueWinner
+    jmp showStocks
+showActiveTurn:
     cmp [esi].GameState.currentPlayer, PLAYER_ONE
     jne showBlueTurn
     invoke PrintAt, panelX, ORIGIN_Y, COLOR_P1, ADDR redTurn
@@ -345,6 +525,8 @@ showStocks:
     invoke PrintAt, panelX, ORIGIN_Y + 4, COLOR_TEXT, ADDR stockLabel
     mov eax, [edi].PlayerState.remainingWalls
     call WriteDec
+    mov edx, OFFSET stockPad
+    call WriteString
     add edi, SIZEOF PlayerState
     invoke PrintAt, panelX, ORIGIN_Y + 6, COLOR_P2, ADDR blueTitle
     mov eax, P2_GOAL_ROW
@@ -352,6 +534,8 @@ showStocks:
     invoke PrintAt, panelX, ORIGIN_Y + 7, COLOR_TEXT, ADDR stockLabel
     mov eax, [edi].PlayerState.remainingWalls
     call WriteDec
+    mov edx, OFFSET stockPad
+    call WriteString
     invoke PrintAt, panelX, ORIGIN_Y + 9, COLOR_TEXT, ADDR fixedLabel
     invoke PrintAt, panelX, ORIGIN_Y + 10, COLOR_VALID, ADDR validLabel
     invoke PrintAt, panelX, ORIGIN_Y + 11, COLOR_INVALID, ADDR invalidLabel
@@ -362,7 +546,7 @@ showStocks:
     ret
 DrawStatus ENDP
 
-; DrawBoard - clear the screen and draw the board, walls, pawns and side panel
+; DrawBoard - clear the screen and draw the board, walls, move hints, pawns and panel
 ; in:  pGame (read only)
 ; out: none
 ; clobbers: eax, ecx, edx, flags
@@ -390,6 +574,7 @@ drawNextRow:
     cmp esi, BOARD_ROWS
     jb drawNextRow
     invoke DrawWalls, pGame
+    invoke DrawMoveHints, pGame
     invoke DrawPlayers, pGame
     invoke DrawStatus, pGame
     invoke PositionAt, 0, footerY
@@ -397,3 +582,25 @@ drawNextRow:
     call SetTextColor
     ret
 DrawBoard ENDP
+
+; DrawBoardSelection - redraw the full board and overlay the active selection state
+; in:  pGame (read only), pSel (SelectionState; may be NULL)
+; out: none
+; clobbers: eax, ecx, edx, flags
+DrawBoardSelection PROC USES edi, pGame:PTR GameState, pSel:PTR SelectionState
+    invoke DrawBoard, pGame
+    mov eax, pSel
+    test eax, eax
+    jz boardSelectionDone
+    call ChooseLayout
+    test eax, eax
+    jz boardSelectionDone
+    call GetTextColor
+    movzx edi, al
+    invoke DrawSelection, pGame, pSel
+    invoke PositionAt, 0, footerY
+    mov eax, edi
+    call SetTextColor
+boardSelectionDone:
+    ret
+DrawBoardSelection ENDP
