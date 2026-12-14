@@ -1,6 +1,24 @@
-; Input：讀取按鍵並轉成命令（Phase 5 實作，目前為空）。
-; 只能改變介面選取狀態（游標、模式、牆方向），不得直接修改正式棋局。
+; Input: keys -> GameAction (Phase 5; placeholder for now).
+; May change UI selection state only (cursor, mode, wall kind), never the real game.
 ;
-; 預計程序（見 docs/ARCHITECTURE.md 第 2.3、8 節）：
-;   ReadCommand       ReadChar 取得字元，對應 WASD、Enter、F、R、Esc 等命令
-;   UpdateSelection   依模式在棋格或錨點範圍內移動游標，不跨列
+; ReadLocalAction is the only entry point and its interface is fixed:
+;   GetNextAction in match.inc calls it for SOURCE_LOCAL seats;
+;   the online version calls ReadRemoteAction there instead, producing the same GameAction.
+;
+; Planned for Phase 5 (see docs/ARCHITECTURE.md section 5):
+;   ReadCommand       ReadChar -> command (WASD, Enter, F, R, Esc)
+;   UpdateSelection   move the cursor within cells or anchors depending on mode, no row wrap
+;   ReadLocalAction   read commands until Enter confirms an action or Esc quits
+
+; ReadLocalAction - let the current player pick an action with the keyboard
+; in:  pGame (read only; currentPlayer is the one to move), pAction (output)
+; out: none; fills pAction
+; clobbers: eax, ecx, edx, flags
+ReadLocalAction PROC, pGame:PTR GameState, pAction:PTR GameAction
+    ; Placeholder: wait for any key and return ACTION_QUIT so the menu flow already works.
+    ; Phase 5 replaces the body; keep the name and parameters.
+    call ReadChar
+    mov edx, pAction
+    mov [edx].GameAction.actKind, ACTION_QUIT
+    ret
+ReadLocalAction ENDP

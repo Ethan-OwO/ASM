@@ -1,4 +1,4 @@
-; Phase 2 只畫一次棋局。版面狀態由 Renderer 管理，規則不讀取這些欄位。
+; Renderer owns the layout state below; rules never read it.
 .data
     tileWidth       DWORD TILE_W
     tileHeight      DWORD TILE_H
@@ -23,17 +23,13 @@
     noViewText      BYTE "Console too small or unavailable. Enlarge and restart.",0
 
 .code
-; ==================================================
-; Procedure : ChooseLayout
-; 功能      : 依可見視窗選用主配置或小視窗配置
-; 輸入      : 無
-; 輸出      : EAX = 1 已選定，0 無法查詢或視窗太小
-; 修改      : EAX、ECX、EDX、旗標，EBX、ESI、EDI 由 USES 保存
-; 副作用    : 設定 Renderer 的棋格尺寸、側欄及底部輸出位置
-; 演算法    : srWindow 含兩端，寬高須加一。捲動緩衝區可能大於可見範圍。
-; ==================================================
+; ChooseLayout - pick the full or the small layout for the visible window
+; in:  none
+; out: EAX = 1 layout chosen, 0 console unavailable or too small
+; clobbers: eax, ecx, edx, flags
 ChooseLayout PROC USES ebx esi edi
     LOCAL info:CONSOLE_SCREEN_BUFFER_INFO
+    ; srWindow bounds are inclusive (+1). The scroll buffer can be larger than the window.
 
     invoke GetStdHandle, STD_OUTPUT_HANDLE
     mov ebx, eax
@@ -49,7 +45,7 @@ ChooseLayout PROC USES ebx esi edi
     sub edi, eax
     inc edi
 
-    ; Gotoxy 使用 DL、DH。保留側欄及測試輸出空間，避免最末字元捲屏。
+    ; Gotoxy takes DL/DH. Leave room for the panel and test output so the last character never scrolls.
     cmp esi, 255
     jbe checkViewHeight
     mov esi, 255
@@ -94,15 +90,10 @@ layoutFailed:
     ret
 ChooseLayout ENDP
 
-; ==================================================
-; Procedure : GridToScreen
-; 功能      : 將有效棋格換成左上角字元座標，所有繪圖共用此公式
-; 輸入      : gridRow、gridCol，均由呼叫端確認在界內
-; 輸出      : EAX = x，EDX = y
-; 修改      : EAX、EDX、旗標
-; 副作用    : 無
-; 演算法    : 原點加上欄號與列號分別乘以水平及垂直間距
-; ==================================================
+; GridToScreen - cell (row, col) -> top-left console position; every drawing uses this
+; in:  gridRow, gridCol (inside the board)
+; out: EAX = x, EDX = y
+; clobbers: eax, edx, flags
 GridToScreen PROC, gridRow:DWORD, gridCol:DWORD
     mov eax, tileWidth
     add eax, GAP_W
@@ -115,7 +106,10 @@ GridToScreen PROC, gridRow:DWORD, gridCol:DWORD
     ret
 GridToScreen ENDP
 
-; 只有輸出時才縮成 Irvine32 的位元組座標。下列輸出輔助程序可修改 EAX、ECX、EDX、旗標。
+; PositionAt - move the console cursor (narrowed to Irvine32 byte coordinates only here)
+; in:  screenX, screenY
+; out: none
+; clobbers: eax, ecx, edx, flags
 PositionAt PROC, screenX:DWORD, screenY:DWORD
     mov dl, BYTE PTR screenX
     mov dh, BYTE PTR screenY
@@ -123,6 +117,10 @@ PositionAt PROC, screenX:DWORD, screenY:DWORD
     ret
 PositionAt ENDP
 
+; PrintAt - print a string at a position in a colour
+; in:  screenX, screenY, ink, pText
+; out: none
+; clobbers: eax, ecx, edx, flags
 PrintAt PROC, screenX:DWORD, screenY:DWORD, ink:DWORD, pText:PTR BYTE
     invoke PositionAt, screenX, screenY
     mov eax, ink
@@ -132,17 +130,13 @@ PrintAt PROC, screenX:DWORD, screenY:DWORD, ink:DWORD, pText:PTR BYTE
     ret
 PrintAt ENDP
 
-; ==================================================
-; Procedure : PaintBlock
-; 功能      : 用相同字元和顏色畫一塊棋格或正式牆
-; 輸入      : 左上角、寬高、顏色及 ASCII 字元
-; 輸出      : 無
-; 修改      : EAX、ECX、EDX、旗標，ESI、EDI 由 USES 保存
-; 副作用    : 寫入 Console，方向旗標清零
-; 演算法    : 最長一行等於水平牆長度。先填好字串，每行只輸出一次。
-; ==================================================
+; PaintBlock - fill a rectangle with one character and colour (tile or wall)
+; in:  screenX, screenY, spanX, spanY, ink, glyph (ASCII)
+; out: none
+; clobbers: eax, ecx, edx, flags (DF cleared)
 PaintBlock PROC USES esi edi, screenX:DWORD, screenY:DWORD, spanX:DWORD, spanY:DWORD, ink:DWORD, glyph:DWORD
     LOCAL stripe[2 * TILE_W + GAP_W + 1]:BYTE
+    ; the longest stripe is a horizontal wall; build it once, print it once per row
 
     mov ecx, spanX
     cmp ecx, SIZEOF stripe - 1
@@ -169,7 +163,10 @@ blockDone:
     ret
 PaintBlock ENDP
 
-; 顯示從 0 起算的欄號。僅寫入 Console，修改 EAX、ECX、EDX、旗標。
+; DrawColumnLabels - print the 0-based column numbers above the board
+; in:  none
+; out: none
+; clobbers: eax, ecx, edx, flags
 DrawColumnLabels PROC USES esi
     mov eax, COLOR_TEXT
     call SetTextColor
@@ -189,17 +186,13 @@ nextColumnLabel:
     ret
 DrawColumnLabels ENDP
 
-; ==================================================
-; Procedure : DrawBoardRow
-; 功能      : 繪製列標、整排底色與內部交點
-; 輸入      : gridRow 是有效列號
-; 輸出      : 無
-; 修改      : EAX、ECX、EDX、旗標，EBX、ESI、EDI 由 USES 保存
-; 副作用    : 寫入 Console
-; 演算法    : 上下兩排套用起始方底色，右緣和下緣不畫交點
-; ==================================================
+; DrawBoardRow - draw one row: label, tiles, and inner corner dots
+; in:  gridRow (valid row)
+; out: none
+; clobbers: eax, ecx, edx, flags
 DrawBoardRow PROC USES ebx esi edi, gridRow:DWORD
     LOCAL tileInk:DWORD
+    ; start rows get their side colour; no dots on the right and bottom edges
 
     mov tileInk, COLOR_TILE
     cmp gridRow, P1_START_ROW
@@ -244,15 +237,10 @@ advanceColumn:
     ret
 DrawBoardRow ENDP
 
-; ==================================================
-; Procedure : DrawPlayers
-; 功能      : 將棋子代號置中，顏色隨玩家移動
-; 輸入      : pGame，唯讀
-; 輸出      : 無
-; 修改      : EAX、ECX、EDX、旗標，ESI、EDI 由 USES 保存
-; 副作用    : 只畫有效格號的棋子
-; 演算法    : 從正式格號還原列欄，中心預留兩個字元給代號
-; ==================================================
+; DrawPlayers - draw each active pawn tag centred on its cell
+; in:  pGame (read only)
+; out: none
+; clobbers: eax, ecx, edx, flags
 DrawPlayers PROC USES esi edi, pGame:PTR GameState
     LOCAL gridRow:DWORD, gridCol:DWORD
 
@@ -280,22 +268,19 @@ drawBluePawn:
 nextPawn:
     add edi, SIZEOF PlayerState
     inc esi
-    cmp esi, MAX_PLAYERS
+    mov eax, pGame
+    cmp esi, [eax].GameState.playerCount
     jb drawPawn
     ret
 DrawPlayers ENDP
 
-; ==================================================
-; Procedure : DrawWalls
-; 功能      : 從方向表定位正式牆，再從所有權表決定紅藍色
-; 輸入      : pGame，唯讀
-; 輸出      : 無
-; 修改      : EAX、ECX、EDX、旗標，EBX、ESI、EDI 由 USES 保存
-; 副作用    : 只在格間繪圖，無所屬方的測試牆使用中性色
-; 演算法    : 依錨點索引還原座標，長度為兩個棋格加一個間隙
-; ==================================================
+; DrawWalls - draw every placed wall, coloured by owner
+; in:  pGame (read only)
+; out: none
+; clobbers: eax, ecx, edx, flags
 DrawWalls PROC USES ebx esi edi, pGame:PTR GameState
     LOCAL wallInk:DWORD
+    ; walls with no owner (test fixtures) use a neutral colour
 
     mov edi, pGame
     xor esi, esi
@@ -339,15 +324,10 @@ nextWall:
     ret
 DrawWalls ENDP
 
-; ==================================================
-; Procedure : DrawStatus
-; 功能      : 顯示回合、兩方目標與庫存，註明操作鍵尚未啟用
-; 輸入      : pGame，唯讀
-; 輸出      : 無
-; 修改      : EAX、ECX、EDX、旗標，ESI、EDI 由 USES 保存
-; 副作用    : 寫入側欄
-; 演算法    : 數值直接讀取正式欄位，側欄隨版面向右平移
-; ==================================================
+; DrawStatus - side panel: turn, goals, wall stock, controls
+; in:  pGame (read only)
+; out: none
+; clobbers: eax, ecx, edx, flags
 DrawStatus PROC USES esi edi, pGame:PTR GameState
     mov esi, pGame
     lea edi, [esi].GameState.players
@@ -382,16 +362,12 @@ showStocks:
     ret
 DrawStatus ENDP
 
-; ==================================================
-; Procedure : DrawBoard
-; 功能      : 在足夠大的視窗中預覽一次棋盤與狀態
-; 輸入      : pGame，唯讀
-; 輸出      : 無
-; 修改      : EAX、ECX、EDX、旗標，ESI、EDI 由 USES 保存
-; 副作用    : 僅首次進入畫面清屏，結束時還原文字屬性並定位至測試區
-; 演算法    : 先畫底格，依序疊上正式牆、棋子及側欄
-; ==================================================
+; DrawBoard - clear the screen and draw the board, walls, pawns and side panel
+; in:  pGame (read only)
+; out: none
+; clobbers: eax, ecx, edx, flags
 DrawBoard PROC USES esi edi, pGame:PTR GameState
+    ; restores the text colour and leaves the cursor at the footer (test output area)
     call ChooseLayout
     test eax, eax
     jnz viewReady

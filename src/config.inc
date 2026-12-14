@@ -1,4 +1,4 @@
-; 棋盤與玩家。所有座標從 0 起算，第一個分量是列。
+; Board and players. All coordinates start at 0; the first component is the row.
 BOARD_SIZE          EQU 9
 BOARD_ROWS          EQU BOARD_SIZE
 BOARD_COLS          EQU BOARD_SIZE
@@ -9,11 +9,18 @@ WALL_COUNT          EQU WALL_ROWS * WALL_COLS
 QUEUE_CAPACITY      EQU CELL_COUNT
 VISITED_COUNT       EQU CELL_COUNT
 
-MAX_PLAYERS         EQU 2
-PLAYER_ONE          EQU 0
-PLAYER_TWO          EQU 1
+; The player count is per game (GameState.playerCount, 2 or 4). Arrays always hold MAX_PLAYERS;
+; unused seats have cellId = NO_CELL, so "who stands here" scans never match them.
+MAX_PLAYERS         EQU 4
+PLAYERS_2P          EQU 2
+PLAYERS_4P          EQU 4
+PLAYER_ONE          EQU 0       ; red, starts at the top
+PLAYER_TWO          EQU 1       ; blue, starts at the bottom
+PLAYER_THREE        EQU 2       ; 4P: starts on the left
+PLAYER_FOUR         EQU 3       ; 4P: starts on the right
 FIRST_PLAYER        EQU PLAYER_TWO
-INITIAL_WALL_COUNT  EQU 10
+WALLS_2P            EQU 10      ; 2P: 10 walls each
+WALLS_4P            EQU 5       ; 4P: 5 walls each, still 20 in total
 RUN_BOARD_TESTS     EQU 1
 
 IF BOARD_SIZE LT 3
@@ -22,11 +29,14 @@ ENDIF
 IF (BOARD_SIZE MOD 2) EQ 0
     .ERR <An odd board size is required for a unique center column>
 ENDIF
-IF INITIAL_WALL_COUNT LT 0
+IF (WALLS_2P LT 0) OR (WALLS_4P LT 0)
     .ERR <Initial wall count cannot be negative>
 ENDIF
-IF (FIRST_PLAYER NE PLAYER_ONE) AND (FIRST_PLAYER NE PLAYER_TWO)
-    .ERR <Invalid first player>
+IF (PLAYERS_2P GT MAX_PLAYERS) OR (PLAYERS_4P GT MAX_PLAYERS)
+    .ERR <Player count exceeds MAX_PLAYERS>
+ENDIF
+IF FIRST_PLAYER GE PLAYERS_2P
+    .ERR <First player must exist in a 2-player game>
 ENDIF
 
 CENTER_COL          EQU BOARD_COLS / 2
@@ -38,8 +48,12 @@ P1_START_CELL       EQU P1_START_ROW * BOARD_COLS + P1_START_COL
 P2_START_CELL       EQU P2_START_ROW * BOARD_COLS + P2_START_COL
 P1_GOAL_ROW         EQU P2_START_ROW
 P2_GOAL_ROW         EQU P1_START_ROW
+; 4P: left and right players start on the middle row
+CENTER_ROW          EQU BOARD_ROWS / 2
+P3_START_CELL       EQU CENTER_ROW * BOARD_COLS + 0
+P4_START_CELL       EQU CENTER_ROW * BOARD_COLS + (BOARD_COLS - 1)
 
-; 格號和錨點 0 都有效。牆主使用 BYTE，空值不可與紅方的 0 混用。
+; Cell 0 and anchor 0 are valid. Wall owner is a BYTE; its empty value must not be 0 (red).
 NO_CELL             EQU 0FFFFFFFFh
 NO_ANCHOR           EQU 0FFFFFFFFh
 OWNER_NONE          EQU 0FFh
@@ -50,25 +64,37 @@ DIR_UP              EQU 0
 DIR_RIGHT           EQU 1
 DIR_DOWN            EQU 2
 DIR_LEFT            EQU 3
-DIR_COUNT           EQU 4       ; 方向值 0 到 DIR_COUNT - 1，順時針排列
+DIR_COUNT           EQU 4       ; directions 0..DIR_COUNT-1, clockwise
 
 IF (DIR_COUNT AND (DIR_COUNT - 1)) NE 0
     .ERR <Direction count must be a power of two for AND wrapping>
 ENDIF
 
-; Rules：一般移動最多 3 個，加上直跳或兩個側跳，合計上限 5。
-MAX_MOVES           EQU 5
+; A goal is a board edge, given as a direction.
+; This generalises "goal row": the left and right edges are goal columns.
+P1_GOAL_SIDE        EQU DIR_DOWN
+P2_GOAL_SIDE        EQU DIR_UP
+P3_GOAL_SIDE        EQU DIR_RIGHT
+P4_GOAL_SIDE        EQU DIR_LEFT
+NO_PLAYER           EQU 0FFFFFFFFh
 
-; Validate… 的回傳值。0 代表合法，其他值表示第一個失敗的檢查。
+; Rules: each direction adds at most 2 landings (one step or jump, or two side jumps),
+; so 8 for 4 directions. 2P never exceeds 5; duplicate diagonals in 4P are removed.
+MAX_MOVES           EQU DIR_COUNT * 2
+
+; Validate... results: 0 is legal, anything else names the first failed check.
 RESULT_OK              EQU 0
-ERR_BAD_PLAYER         EQU 1   ; 玩家編號不在 0 到 MAX_PLAYERS - 1
-ERR_ILLEGAL_MOVE       EQU 2   ; 落點不在 BuildLegalMoves 的清單
-ERR_WALL_RANGE         EQU 3   ; 錨點不在 0 到 WALL_ROWS - 1、WALL_COLS - 1
-ERR_WALL_KIND          EQU 4   ; 方向不是水平或垂直
-ERR_NO_WALLS_LEFT      EQU 5   ; 剩餘牆數為 0
-ERR_WALL_OCCUPIED      EQU 6   ; 同錨點已有牆：完全重疊或十字交叉
-ERR_WALL_OVERLAP       EQU 7   ; 與同向相鄰錨點部分重疊
-ERR_WALL_BLOCKS_PATH   EQU 8   ; 試放後至少一方到不了目標列
+ERR_BAD_PLAYER         EQU 1   ; player id not in 0..playerCount-1
+ERR_ILLEGAL_MOVE       EQU 2   ; target is not in the BuildLegalMoves list
+ERR_WALL_RANGE         EQU 3   ; anchor outside 0..WALL_ROWS-1, 0..WALL_COLS-1
+ERR_WALL_KIND          EQU 4   ; kind is neither horizontal nor vertical
+ERR_NO_WALLS_LEFT      EQU 5   ; no walls left
+ERR_WALL_OCCUPIED      EQU 6   ; anchor already used: full overlap or cross
+ERR_WALL_OVERLAP       EQU 7   ; partial overlap with a neighbouring wall of the same kind
+ERR_WALL_BLOCKS_PATH   EQU 8   ; after the trial placement some player cannot reach their goal edge
+ERR_BAD_PLAYER_COUNT   EQU 9   ; InitializeGame got a player count other than 2 or 4
+ERR_BAD_ACTION         EQU 10  ; GameAction.actKind is neither MOVE nor WALL
+ERR_GAME_OVER          EQU 11  ; the game already has a winner
 
 PlayerState STRUCT
     cellId          DWORD ?
@@ -77,12 +103,39 @@ PlayerState ENDS
 
 GameState STRUCT
     players         PlayerState MAX_PLAYERS DUP(<>)
-    currentPlayer   DWORD ?
-    wallAt          BYTE WALL_COUNT DUP(?)   ; 方向，供查邊與路徑搜尋
-    wallOwner       BYTE WALL_COUNT DUP(?)   ; 玩家代號，只供正式牆配色
+    playerCount     DWORD ?                  ; players in this game, 2 or 4
+    currentPlayer   DWORD ?                  ; 0..playerCount-1
+    winner          DWORD ?                  ; NO_PLAYER while the game is still on
+    wallAt          BYTE WALL_COUNT DUP(?)   ; wall kind; used by edge lookups and BFS
+    wallOwner       BYTE WALL_COUNT DUP(?)   ; owner player id; colour only
 GameState ENDS
 
-; Console 主配置及小視窗共用間隙。座標由左上角、棋格大小與間距推導。
+; One action. Keyboard and network input are both turned into this before ApplyAction,
+; so rules and commit never know the source. Fields use an act prefix to avoid clashing with parameter names.
+ACTION_NONE         EQU 0
+ACTION_MOVE         EQU 1       ; uses actCell
+ACTION_WALL         EQU 2       ; uses actRow, actCol, actWall
+ACTION_QUIT         EQU 3       ; leave the game, back to the main menu
+
+GameAction STRUCT
+    actKind         DWORD ?
+    actCell         DWORD ?     ; move target cell
+    actRow          DWORD ?     ; wall anchor row
+    actCol          DWORD ?     ; wall anchor column
+    actWall         DWORD ?     ; WALL_HORIZONTAL or WALL_VERTICAL
+GameAction ENDS
+
+; Action source per seat. The online version sets the remote seats to SOURCE_REMOTE.
+SOURCE_LOCAL        EQU 0       ; local keyboard
+SOURCE_REMOTE       EQU 1       ; network (not implemented yet)
+
+; Main menu choices; also the mode parameter of RunMatch
+MODE_QUIT           EQU 0
+MODE_LOCAL_2P       EQU 1
+MODE_LOCAL_4P       EQU 2       ; not available yet
+MODE_ONLINE         EQU 3       ; not available yet
+
+; Console layout (full and small share the gaps). Positions derive from origin, tile size and gap.
 TILE_W              EQU 6
 TILE_H              EQU 3
 GAP_W               EQU 2
@@ -94,12 +147,15 @@ ORIGIN_Y            EQU 3
 PANEL_GAP           EQU 4
 PANEL_W             EQU 32
 PANEL_H             EQU 17
-FOOTER_W            EQU 56      ; 容納三個並排測試結果
+FOOTER_W            EQU 56      ; fits three test results per line
 FOOTER_H            EQU 5
 BOARD_W             EQU BOARD_COLS * (TILE_W + GAP_W) - GAP_W
 BOARD_H             EQU BOARD_ROWS * (TILE_H + GAP_H) - GAP_H
 SMALL_BOARD_W       EQU BOARD_COLS * (SMALL_TILE_W + GAP_W) - GAP_W
 SMALL_BOARD_H       EQU BOARD_ROWS * (SMALL_TILE_H + GAP_H) - GAP_H
+
+MENU_X              EQU 4       ; main menu top-left corner
+MENU_Y              EQU 2
 
 COLOR_TEXT          EQU lightGray
 COLOR_MUTED         EQU gray
@@ -112,9 +168,11 @@ COLOR_BOTTOM        EQU white + (blue * 16)
 COLOR_VALID         EQU lightGreen
 COLOR_INVALID       EQU lightRed
 
-; 僅為 main 的前向呼叫提供宣告，其他程序按相依順序引入。
-InitializeGame PROTO, pGame:PTR GameState
+; Forward declarations for calls from main only; everything else is included in dependency order.
+InitializeGame PROTO, pGame:PTR GameState, playerCount:DWORD
 DrawBoard      PROTO, pGame:PTR GameState
+ShowMainMenu   PROTO
+RunMatch       PROTO, mode:DWORD
 IF RUN_BOARD_TESTS
     RunBoardTests PROTO
 ENDIF
