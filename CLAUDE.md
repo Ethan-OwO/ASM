@@ -62,4 +62,11 @@ tests/board_tests.inc 自測（RUN_BOARD_TESTS）
 ## Git
 
 - 改動透過 PR 合併到 `main`。
+- 開 PR 前（以及合併前 `main` 有更新時）先 rebase 到最新的 `main`，保持線性歷史、在自己的分支上解衝突：
+
+  ```bash
+  git fetch origin
+  git rebase origin/main
+  git push --force-with-lease   # 只對自己的分支
+  ```
 - 編譯產物（`.exe/.obj/.pdb/.lst`）與 PDF、影片等大檔不進 repo。

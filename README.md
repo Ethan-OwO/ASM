@@ -93,3 +93,10 @@ docs/                 架構規格與測試案例
 - 新增模組時同時更新 `main.asm` 的 INCLUDE 順序與 `docs/ARCHITECTURE.md`。
 - 新增規則時在 `docs/TESTING.md` 補驗收案例。
 - 改動以 PR 合併到 `main`；編譯產物（`.exe`、`.obj`、`.pdb`、`.lst`）不進 repo。
+- 開 PR 前先 rebase 到最新的 `main`（合併前 `main` 又有更新時再做一次）：
+
+  ```bash
+  git fetch origin
+  git rebase origin/main
+  git push --force-with-lease   # 只推自己的分支，不要對 main 用
+  ```
