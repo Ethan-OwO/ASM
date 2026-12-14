@@ -1,5 +1,5 @@
-; Menu：開始畫面。只回傳玩家選的模式，不初始化棋局。
-; 四人版與連線版先列出來但標成未開放，按了不會有反應。
+; Menu: start screen. Returns the chosen mode only; does not set up the game.
+; 4P and online are listed but marked "not yet"; their keys do nothing.
 .data
     menuTitle       BYTE "CROSSGRID",0
     menuLocal2      BYTE "1   Local  2P",0
@@ -8,17 +8,12 @@
     menuQuit        BYTE "Q   Quit",0
 
 .code
-; ==================================================
-; Procedure : ShowMainMenu
-; 功能      : 畫出主選單並等待玩家選擇
-; 輸入      : 無
-; 輸出      : EAX = MODE_LOCAL_2P 或 MODE_QUIT
-; 修改      : EAX、ECX、EDX、旗標
-; 副作用    : 清屏並寫入 Console、讀取按鍵
-; 演算法    : 只接受已開放的選項，其他按鍵（含 2、3）忽略後繼續等。
-;             之後開放四人或連線版時，在 readMenuKey 加一個比較即可
-; ==================================================
+; ShowMainMenu - draw the main menu and wait for a choice
+; in:  none
+; out: EAX = MODE_LOCAL_2P or MODE_QUIT
+; clobbers: eax, ecx, edx, flags
 ShowMainMenu PROC
+    ; only enabled options are accepted; "2" and "3" are ignored until 4P / online exist
     mov eax, COLOR_TEXT
     call SetTextColor
     call Clrscr

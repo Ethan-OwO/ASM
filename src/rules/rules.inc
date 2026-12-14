@@ -1,19 +1,14 @@
-; Rules：移動、跳躍與放牆驗證。
-; 只讀正式棋局，結果寫到呼叫端提供的落點清單或局部牆表副本。
-; 不讀鍵盤、不畫畫面、不直接改 gameData。查邊一律走 GetOpenNeighbor，
-; 牆表只讀 wallAt，不讀 wallOwner。
+; Rules: move, jump and wall validation.
+; Reads the real game only; results go to a caller-supplied move list or a local wall copy.
+; No keyboard, no drawing, never writes gameData. Edge checks always go through GetOpenNeighbor;
+; only wallAt is read, never wallOwner.
 
-; ==================================================
-; Procedure : AppendMove
-; 功能      : 把落點加進清單，已經在清單裡就不重複加
-; 輸入      : pMoves、moveCount（目前筆數）、cellIndex
-; 輸出      : EAX = 新的筆數
-; 修改      : EAX、ECX、EDX、旗標，EBX 由 USES 保存
-; 副作用    : 不重複時寫入 pMoves[moveCount]
-; 演算法    : 線性搜尋。四人局兩個方向的側跳可能落在同一個斜角格，
-;             去重後 ValidateMove 與畫面提示看到的都是集合
-; ==================================================
+; AppendMove - add a landing cell to the list unless it is already there
+; in:  pMoves, moveCount, cellIndex
+; out: EAX = new count
+; clobbers: eax, ecx, edx, flags
 AppendMove PROC USES ebx, pMoves:PTR DWORD, moveCount:DWORD, cellIndex:DWORD
+    ; 4P: side jumps from two directions can land on the same diagonal cell
     mov ebx, pMoves
     mov ecx, moveCount
     mov edx, cellIndex
@@ -32,15 +27,10 @@ appendNew:
     ret
 AppendMove ENDP
 
-; ==================================================
-; Procedure : AddLanding
-; 功能      : 落點存在且沒有人站時才加入清單
-; 輸入      : pGame（唯讀）、pMoves、moveCount、cellIndex（可為 NO_CELL）
-; 輸出      : EAX = 新的筆數
-; 修改      : EAX、ECX、EDX、旗標
-; 副作用    : 可能寫入 pMoves 一筆
-; 演算法    : NO_CELL 表示被牆或邊界擋住；GetPlayerAt 不是 NO_PLAYER 表示有棋子
-; ==================================================
+; AddLanding - add a landing cell if it exists and nobody stands on it
+; in:  pGame (read only), pMoves, moveCount, cellIndex (may be NO_CELL)
+; out: EAX = new count
+; clobbers: eax, ecx, edx, flags
 AddLanding PROC, pGame:PTR GameState, pMoves:PTR DWORD, moveCount:DWORD, cellIndex:DWORD
     cmp cellIndex, NO_CELL
     je landingSkipped
@@ -54,28 +44,22 @@ landingSkipped:
     ret
 AddLanding ENDP
 
-; ==================================================
-; Procedure : BuildLegalMoves
-; 功能      : 列舉指定玩家這一步所有合法落點（一般移動、直跳、側跳）
-; 輸入      : pGame（唯讀）、playerId、pMoves 指向 MAX_MOVES 個 DWORD
-; 輸出      : EAX = 落點數 0 到 MAX_MOVES；玩家編號不在本局時為 0
-; 修改      : EAX、ECX、EDX、旗標，EBX、ESI、EDI 由 USES 保存
-; 副作用    : 只寫入 pMoves 前 EAX 個 DWORD
-; 演算法    : 對四個方向各問一次 GetOpenNeighbor：
-;             1. 被擋或越界就略過。
-;             2. 鄰格沒人就是一般落點。
-;             3. 鄰格有人（任何一位對手）時，再從他同方向問一次；
-;                通而且沒人就是直跳。
-;             4. 直跳不行（牆、邊界或後方還有棋子，不能一次跳兩人）時，
-;                才從他往左右兩個垂直方向各問一次，落點同樣要沒人。
-;             雙人局只有一位對手，結果和舊版完全相同；四人局可能有多個方向
-;             同時有人，所以落點用 AppendMove 去重。
-; ==================================================
+; BuildLegalMoves - list every legal landing cell for a player (steps, straight and side jumps)
+; in:  pGame (read only), playerId, pMoves (MAX_MOVES DWORDs)
+; out: EAX = number of distinct cells; 0 if playerId is not in this game
+; clobbers: eax, ecx, edx, flags
 BuildLegalMoves PROC USES ebx esi edi, pGame:PTR GameState, playerId:DWORD, pMoves:PTR DWORD
     LOCAL pWalls:DWORD, myCell:DWORD, nextCell:DWORD, jumpCell:DWORD, direction:DWORD, sideDir:DWORD
+    ; For each direction:
+    ;   1. blocked or off board -> skip
+    ;   2. neighbour empty -> plain step
+    ;   3. neighbour occupied -> straight jump if the cell behind is open and empty
+    ;   4. otherwise (wall, edge, or another pawn: no double jumps) -> the two side cells,
+    ;      each must be open and empty
+    ; 2P gives the same list as before; 4P may produce duplicates, removed by AppendMove.
 
-    xor edi, edi                        ; EDI = 已寫入的落點數
-    mov esi, pGame                      ; ESI = 棋局
+    xor edi, edi                        ; EDI = landings written so far
+    mov esi, pGame                      ; ESI = game
     mov eax, playerId
     cmp eax, [esi].GameState.playerCount
     jae movesDone
@@ -88,7 +72,7 @@ BuildLegalMoves PROC USES ebx esi edi, pGame:PTR GameState, playerId:DWORD, pMov
     mov ecx, [ebx+eax].PlayerState.cellId
     mov myCell, ecx
 
-    mov ebx, pMoves                     ; EBX = 落點清單
+    mov ebx, pMoves                     ; EBX = move list
     mov direction, DIR_UP
 nextDirection:
     invoke GetOpenNeighbor, pWalls, myCell, direction
@@ -103,20 +87,20 @@ nextDirection:
     jmp directionDone
 
 tryStraightJump:
-    ; 鄰格有人：看他後方同方向。GetOpenNeighbor 同時處理牆與邊界
+    ; neighbour occupied: look behind it in the same direction (GetOpenNeighbor covers walls and edges)
     invoke GetOpenNeighbor, pWalls, nextCell, direction
     cmp eax, NO_CELL
     je trySideJumps
     mov jumpCell, eax
     invoke GetPlayerAt, esi, eax
     cmp eax, NO_PLAYER
-    jne trySideJumps                    ; 後方還有人，視同被擋
+    jne trySideJumps                    ; another pawn behind: treat as blocked
     invoke AppendMove, ebx, edi, jumpCell
     mov edi, eax
     jmp directionDone
 
 trySideJumps:
-    ; 方向順時針編號，+1 與 +3 (mod DIR_COUNT) 即兩個垂直方向
+    ; directions are clockwise, so +1 and +3 (mod DIR_COUNT) are the two perpendicular ones
     mov eax, direction
     inc eax
     and eax, DIR_COUNT - 1
@@ -141,24 +125,19 @@ movesDone:
     ret
 BuildLegalMoves ENDP
 
-; ==================================================
-; Procedure : ValidateMove
-; 功能      : 確認玩家選的落點是否合法，Enter 時呼叫
-; 輸入      : pGame（唯讀）、playerId、targetCell
-; 輸出      : EAX = RESULT_OK、ERR_BAD_PLAYER 或 ERR_ILLEGAL_MOVE
-; 修改      : EAX、ECX、EDX、旗標，EBX 由 USES 保存
-; 副作用    : 無
-; 演算法    : 重用 BuildLegalMoves 的列舉結果做線性搜尋，
-;             確保畫面提示與實際判定永遠一致
-; ==================================================
+; ValidateMove - check that the chosen target is a legal move
+; in:  pGame (read only), playerId, targetCell
+; out: EAX = RESULT_OK, ERR_BAD_PLAYER or ERR_ILLEGAL_MOVE
+; clobbers: eax, ecx, edx, flags
 ValidateMove PROC USES ebx, pGame:PTR GameState, playerId:DWORD, targetCell:DWORD
     LOCAL moves[MAX_MOVES]:DWORD
+    ; reuse BuildLegalMoves so the on-screen hints and the real check never disagree
 
     mov edx, pGame
     mov eax, playerId
     cmp eax, [edx].GameState.playerCount
     jae moveBadPlayer
-    ; NO_CELL 與其他越界值在這裡擋掉
+    ; rejects NO_CELL and any other out-of-range value
     cmp targetCell, CELL_COUNT
     jae moveIllegal
     invoke BuildLegalMoves, pGame, playerId, ADDR moves
@@ -181,22 +160,16 @@ moveIllegal:
     ret
 ValidateMove ENDP
 
-; ==================================================
-; Procedure : CheckWallGeometry
-; 功能      : 只看牆表，判斷一道牆能否放在指定錨點（不含庫存與路徑）
-; 輸入      : pWalls 指向 WALL_COUNT 個 BYTE、gridRow、gridCol、wallKind
-; 輸出      : EAX = RESULT_OK、ERR_WALL_KIND、ERR_WALL_RANGE、
-;             ERR_WALL_OCCUPIED 或 ERR_WALL_OVERLAP
-; 修改      : EAX、ECX、EDX、旗標
-; 副作用    : 無
-; 演算法    : 1. 方向與錨點範圍。
-;             2. 同錨點有任何牆：同向是完全重疊，異向是十字交叉，
-;                兩者中心點相同，所以只要查這一格。
-;             3. 同向部分重疊：水平查左右 (r,c-1)、(r,c+1)，垂直查上下
-;                (r-1,c)、(r+1,c)。GetWallAt 對界外錨點回 WALL_NONE，
-;                邊上的錨點不必特判。端點相接、L 型、T 型不會落在這些格。
-; ==================================================
+; CheckWallGeometry - wall-table-only checks for placing a wall (no stock, no path)
+; in:  pWalls (WALL_COUNT bytes), gridRow, gridCol, wallKind
+; out: EAX = RESULT_OK, ERR_WALL_KIND, ERR_WALL_RANGE, ERR_WALL_OCCUPIED or ERR_WALL_OVERLAP
+; clobbers: eax, ecx, edx, flags
 CheckWallGeometry PROC, pWalls:PTR BYTE, gridRow:DWORD, gridCol:DWORD, wallKind:DWORD
+    ; Same anchor taken: same kind is a full overlap, other kind is a cross.
+    ; Both share the centre point, so one lookup covers them.
+    ; Partial overlap: H checks (r,c-1) and (r,c+1); V checks (r-1,c) and (r+1,c).
+    ; GetWallAt returns WALL_NONE off the table, so edge anchors need no special case.
+    ; End-to-end, L and T shapes never hit these cells, so they stay legal.
     cmp wallKind, WALL_HORIZONTAL
     je wallKindOk
     cmp wallKind, WALL_VERTICAL
@@ -252,21 +225,14 @@ wallOverlap:
     ret
 CheckWallGeometry ENDP
 
-; ==================================================
-; Procedure : ValidateWall
-; 功能      : 完整判斷玩家能否放這道牆；不扣牆、不寫正式牆表
-; 輸入      : pGame（唯讀）、playerId、gridRow、gridCol、wallKind
-; 輸出      : EAX = RESULT_OK、ERR_BAD_PLAYER、ERR_NO_WALLS_LEFT、
-;             CheckWallGeometry 的錯誤碼或 ERR_WALL_BLOCKS_PATH
-; 修改      : EAX、ECX、EDX、旗標，EBX、ESI、EDI 由 USES 保存
-; 副作用    : 只寫入堆疊上的牆表副本
-; 演算法    : 依 ARCHITECTURE.md 放牆表的順序檢查：玩家與庫存、幾何，
-;             最後把正式 wallAt 複製到 LOCAL 副本、試放，
-;             對本局每位玩家（playerCount 位）從目前位置跑 HasPathToGoal，
-;             任一方為 0 就拒絕
-; ==================================================
+; ValidateWall - full check for placing a wall; writes nothing to the real board
+; in:  pGame (read only), playerId, gridRow, gridCol, wallKind
+; out: EAX = RESULT_OK, ERR_BAD_PLAYER, ERR_NO_WALLS_LEFT, a CheckWallGeometry error or ERR_WALL_BLOCKS_PATH
+; clobbers: eax, ecx, edx, flags
 ValidateWall PROC USES ebx esi edi, pGame:PTR GameState, playerId:DWORD, gridRow:DWORD, gridCol:DWORD, wallKind:DWORD
     LOCAL trialWalls[WALL_COUNT]:BYTE
+    ; order: player and stock, geometry, then try the wall on a stack copy of wallAt
+    ; and run HasPathToGoal for every player in this game
 
     mov esi, pGame
     mov eax, playerId
@@ -283,7 +249,7 @@ ValidateWall PROC USES ebx esi edi, pGame:PTR GameState, playerId:DWORD, gridRow
     cmp eax, RESULT_OK
     jne wallRejected
 
-    ; 正式牆表 → 副本。之後只寫副本。
+    ; real wall table -> copy; only the copy is written from here on
     lea esi, [esi].GameState.wallAt
     lea edi, trialWalls
     mov ecx, WALL_COUNT
@@ -294,7 +260,7 @@ ValidateWall PROC USES ebx esi edi, pGame:PTR GameState, playerId:DWORD, gridRow
     test eax, eax
     jz wallUnexpected
 
-    ; EBX 仍指向 players[0]；ESI 當玩家編號
+    ; EBX still points at players[0]; ESI is the player id
     xor esi, esi
 checkPlayerPath:
     mov eax, [ebx].PlayerState.cellId
@@ -316,7 +282,7 @@ wallNoneLeft:
     mov eax, ERR_NO_WALLS_LEFT
     ret
 wallUnexpected:
-    ; 幾何已通過時 WriteWall 不應失敗；保守地當作佔用
+    ; cannot fail after the geometry check; report "occupied" to be safe
     mov eax, ERR_WALL_OCCUPIED
     ret
 wallBlocksPath:

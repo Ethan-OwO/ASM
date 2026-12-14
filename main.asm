@@ -6,16 +6,10 @@ INCLUDE src\config.inc
     gameData GameState <>
 
 .code
-; ==================================================
-; Procedure : main
-; 功能      : 課程入口：選用的自測，然後進入主選單迴圈
-; 輸入      : 無
-; 輸出      : 結束行程
-; 修改      : EAX、ECX、EDX、旗標
-; 副作用    : 寫入 Console、讀取按鍵
-; 演算法    : 自測開啟時先畫一次預覽並印出結果，等按鍵後進選單；
-;             選單回傳 MODE_QUIT 才離開
-; ==================================================
+; main - course entry: optional self-tests, then the main menu loop
+; in:  none
+; out: exits the process
+; clobbers: eax, ecx, edx, flags
 main PROC
 IF RUN_BOARD_TESTS
     invoke InitializeGame, ADDR gameData, PLAYERS_2P
@@ -33,20 +27,20 @@ quitGame:
     exit
 main ENDP
 
-; 依相依順序引入：被呼叫的模組放在前面。各模組之間不互相 INCLUDE。
-; Board、Player：棋盤資料與純查詢
+; Included in dependency order: callees first. Modules never INCLUDE each other.
+; Board, Player: board data and pure queries
 INCLUDE src\core\board.inc
 INCLUDE src\core\player.inc
-; Pathfinding、Rules：BFS 與動作驗證（後續階段）
+; Pathfinding, Rules: BFS and action validation
 INCLUDE src\rules\path.inc
 INCLUDE src\rules\rules.inc
-; GameManager：唯一能提交正式棋局變更的模組
+; GameManager: the only module that commits changes to the real game
 INCLUDE src\game\game.inc
-; Input、Renderer、Menu：鍵盤與 Console 畫面
+; Input, Renderer, Menu: keyboard and console screen
 INCLUDE src\ui\input.inc
 INCLUDE src\ui\render.inc
 INCLUDE src\ui\menu.inc
-; Match：一局的主迴圈，把動作來源接到 GameManager
+; Match: the game loop that connects action sources to GameManager
 INCLUDE src\app\match.inc
 IF RUN_BOARD_TESTS
     INCLUDE tests\board_tests.inc

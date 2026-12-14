@@ -1,16 +1,12 @@
-; Board 使用從 0 起算的座標。任何陣列定址都先檢查範圍。
-; 這些程序不讀取按鍵，也不需要知道 Console 座標。
+; Board uses 0-based coordinates. Every array access is range-checked first.
+; No keyboard input and no console coordinates here.
 
-; ==================================================
-; Procedure : IsInsideBoard
-; 功能      : 判斷座標能否站立在棋盤範圍內
-; 輸入      : gridRow、gridCol
-; 輸出      : EAX = 1 在界內，0 在界外
-; 修改      : EAX、旗標
-; 副作用    : 無
-; 演算法    : 無號比較讓負數的二補數也落在上限之外
-; ==================================================
+; IsInsideBoard - 1 if (row, col) is a cell on the board
+; in:  gridRow, gridCol
+; out: EAX = 1 inside, 0 outside
+; clobbers: eax, flags
 IsInsideBoard PROC, gridRow:DWORD, gridCol:DWORD
+    ; unsigned compares also reject negative values (two's complement is huge)
     xor eax, eax
     cmp gridRow, BOARD_ROWS
     jae boardChecked
@@ -21,16 +17,12 @@ boardChecked:
     ret
 IsInsideBoard ENDP
 
-; ==================================================
-; Procedure : IsInsideAnchor
-; 功能      : 判斷座標能否作為 2 x 2 區塊的左上格
-; 輸入      : gridRow、gridCol
-; 輸出      : EAX = 1 在界內，0 在界外
-; 修改      : EAX、旗標
-; 副作用    : 無
-; 演算法    : 排除棋盤最後一列與最後一欄
-; ==================================================
+; IsInsideAnchor - 1 if (row, col) is a valid wall anchor (top-left of a 2x2 block)
+; in:  gridRow, gridCol
+; out: EAX = 1 inside, 0 outside
+; clobbers: eax, flags
 IsInsideAnchor PROC, gridRow:DWORD, gridCol:DWORD
+    ; anchors exclude the last row and the last column
     xor eax, eax
     cmp gridRow, WALL_ROWS
     jae anchorChecked
@@ -41,15 +33,10 @@ anchorChecked:
     ret
 IsInsideAnchor ENDP
 
-; ==================================================
-; Procedure : CellToIndex
-; 功能      : 將棋格座標換成格號
-; 輸入      : gridRow、gridCol
-; 輸出      : EAX = 格號，越界時為 NO_CELL
-; 修改      : EAX、旗標
-; 副作用    : 無
-; 演算法    : 列號乘上每列格數，再加欄號
-; ==================================================
+; CellToIndex - (row, col) -> cell index
+; in:  gridRow, gridCol
+; out: EAX = row * BOARD_COLS + col, or NO_CELL if outside
+; clobbers: eax, flags
 CellToIndex PROC, gridRow:DWORD, gridCol:DWORD
     invoke IsInsideBoard, gridRow, gridCol
     test eax, eax
@@ -62,15 +49,10 @@ invalidCell:
     ret
 CellToIndex ENDP
 
-; ==================================================
-; Procedure : IndexToCell
-; 功能      : 將格號拆成列、欄座標
-; 輸入      : cellIndex、兩個 DWORD 輸出位置 pRow、pCol
-; 輸出      : EAX = 1 成功，0 表示格號無效
-; 修改      : EAX、ECX、EDX、旗標
-; 副作用    : 只有成功時才寫入兩個輸出位置
-; 演算法    : 格號除以棋盤寬度，商為列號、餘數為欄號
-; ==================================================
+; IndexToCell - cell index -> (row, col)
+; in:  cellIndex, pRow, pCol (DWORD outputs)
+; out: EAX = 1 ok (outputs written), 0 invalid index (outputs untouched)
+; clobbers: eax, ecx, edx, flags
 IndexToCell PROC, cellIndex:DWORD, pRow:PTR DWORD, pCol:PTR DWORD
     mov eax, cellIndex
     cmp eax, CELL_COUNT
@@ -89,16 +71,12 @@ invalidIndex:
     ret
 IndexToCell ENDP
 
-; ==================================================
-; Procedure : AnchorToIndex
-; 功能      : 將牆壁錨點轉成牆表索引
-; 輸入      : gridRow、gridCol
-; 輸出      : EAX = 牆表索引，越界時為 NO_ANCHOR
-; 修改      : EAX、旗標
-; 副作用    : 無
-; 演算法    : 錨點每列比棋格少一個，使用 WALL_COLS
-; ==================================================
+; AnchorToIndex - wall anchor (row, col) -> wall table index
+; in:  gridRow, gridCol
+; out: EAX = row * WALL_COLS + col, or NO_ANCHOR if outside
+; clobbers: eax, flags
 AnchorToIndex PROC, gridRow:DWORD, gridCol:DWORD
+    ; anchor rows are one shorter than cell rows: use WALL_COLS, not BOARD_COLS
     invoke IsInsideAnchor, gridRow, gridCol
     test eax, eax
     jz invalidAnchor
@@ -110,15 +88,10 @@ invalidAnchor:
     ret
 AnchorToIndex ENDP
 
-; ==================================================
-; Procedure : ClearBoard
-; 功能      : 清除指定牆表，不影響玩家資料
-; 輸入      : pWalls 指向 WALL_COUNT 個 BYTE
-; 輸出      : 無
-; 修改      : EAX、ECX、旗標，EDI 由 USES 保存
-; 副作用    : 清空整份牆表，方向旗標 DF 歸零
-; 演算法    : 由低位址開始逐位元組填入 WALL_NONE
-; ==================================================
+; ClearBoard - fill a wall table with WALL_NONE
+; in:  pWalls (WALL_COUNT bytes)
+; out: none
+; clobbers: eax, ecx, flags (DF cleared)
 ClearBoard PROC USES edi, pWalls:PTR BYTE
     mov edi, pWalls
     mov ecx, WALL_COUNT
@@ -128,16 +101,12 @@ ClearBoard PROC USES edi, pWalls:PTR BYTE
     ret
 ClearBoard ENDP
 
-; ==================================================
-; Procedure : GetWallAt
-; 功能      : 安全查詢錨點，方便查邊時忽略界外的相鄰錨點
-; 輸入      : pWalls、gridRow、gridCol
-; 輸出      : EAX = WALL_HORIZONTAL、WALL_VERTICAL，空白或界外為 WALL_NONE
-; 修改      : EAX、EDX、旗標
-; 副作用    : 無
-; 演算法    : 驗證索引後讀一個 BYTE 並零擴充
-; ==================================================
+; GetWallAt - read one anchor; out-of-range anchors read as empty
+; in:  pWalls, gridRow, gridCol
+; out: EAX = WALL_HORIZONTAL, WALL_VERTICAL or WALL_NONE
+; clobbers: eax, edx, flags
 GetWallAt PROC, pWalls:PTR BYTE, gridRow:DWORD, gridCol:DWORD
+    ; returning WALL_NONE outside the table lets edge lookups skip bounds checks
     invoke AnchorToIndex, gridRow, gridCol
     cmp eax, NO_ANCHOR
     je outsideWallTable
@@ -149,16 +118,12 @@ outsideWallTable:
     ret
 GetWallAt ENDP
 
-; ==================================================
-; Procedure : WriteWall
-; 功能      : 在空錨點寫入一道牆，供已驗證的動作或測試使用
-; 輸入      : pWalls、gridRow、gridCol、wallKind
-; 輸出      : EAX = 1 已寫入，0 表示拒絕
-; 修改      : EAX、ECX、EDX、旗標
-; 副作用    : 成功時只修改指定牆表的一個 BYTE
-; 演算法    : 檢查方向、範圍及空位，鄰牆衝突與路徑由 Rules 處理
-; ==================================================
+; WriteWall - write a wall into an empty anchor (caller has validated it)
+; in:  pWalls, gridRow, gridCol, wallKind
+; out: EAX = 1 written, 0 rejected (bad kind, range or slot taken)
+; clobbers: eax, ecx, edx, flags
 WriteWall PROC, pWalls:PTR BYTE, gridRow:DWORD, gridCol:DWORD, wallKind:DWORD
+    ; overlap with neighbours and path blocking are checked by Rules, not here
     cmp wallKind, WALL_HORIZONTAL
     je checkWallSlot
     cmp wallKind, WALL_VERTICAL
@@ -179,17 +144,13 @@ rejectWrite:
     ret
 WriteWall ENDP
 
-; ==================================================
-; Procedure : IsWallBetween
-; 功能      : 判斷兩個相鄰棋格的共用邊上是否有牆
-; 輸入      : pWalls、fromCell、toCell
-; 輸出      : EAX = 1 有牆，0 無牆或兩格沒有共用邊
-; 修改      : EAX、ECX、EDX、旗標，ESI、EDI 由 USES 保存
-; 副作用    : 無
-; 演算法    : 以較上或較左格為基準，檢查可能覆蓋該邊的兩個錨點
-; ==================================================
+; IsWallBetween - 1 if a wall sits on the edge shared by two adjacent cells
+; in:  pWalls, fromCell, toCell
+; out: EAX = 1 wall, 0 open or not adjacent
+; clobbers: eax, ecx, edx, flags
 IsWallBetween PROC USES esi edi, pWalls:PTR BYTE, fromCell:DWORD, toCell:DWORD
     LOCAL gridRow:DWORD, gridCol:DWORD
+    ; use the upper/left cell as the base, then check the two anchors that can cover that edge
 
     mov esi, fromCell
     mov edi, toCell
@@ -206,7 +167,7 @@ cellsOrdered:
     cmp edi, 1
     jne noSharedWall
 
-    ; 編號差一也可能是上一列尾端和下一列開頭。
+    ; a difference of 1 can also be the end of one row and the start of the next
     cmp gridCol, BOARD_COLS - 1
     je noSharedWall
     invoke GetWallAt, pWalls, gridRow, gridCol
@@ -234,15 +195,10 @@ noSharedWall:
     ret
 IsWallBetween ENDP
 
-; ==================================================
-; Procedure : GetOpenNeighbor
-; 功能      : 查詢指定方向的單步通路，忽略玩家佔位
-; 輸入      : pWalls、fromCell、direction
-; 輸出      : EAX = 鄰格編號，方向無效、越界或被擋時為 NO_CELL
-; 修改      : EAX、ECX、EDX、旗標，ESI 由 USES 保存
-; 副作用    : 無
-; 演算法    : 先移動座標再換回格號，確認相鄰後才查牆
-; ==================================================
+; GetOpenNeighbor - one step in a direction, ignoring pawns
+; in:  pWalls, fromCell, direction
+; out: EAX = neighbour cell, or NO_CELL if bad direction, off board or walled
+; clobbers: eax, ecx, edx, flags
 GetOpenNeighbor PROC USES esi, pWalls:PTR BYTE, fromCell:DWORD, direction:DWORD
     LOCAL gridRow:DWORD, gridCol:DWORD
 
@@ -282,15 +238,10 @@ noNeighbor:
     ret
 GetOpenNeighbor ENDP
 
-; ==================================================
-; Procedure : IsOnEdge
-; 功能      : 判斷格子是否貼著棋盤的某一側邊緣
-; 輸入      : cellIndex、direction（DIR_UP / DIR_RIGHT / DIR_DOWN / DIR_LEFT）
-; 輸出      : EAX = 1 在該側邊緣，0 不在或輸入無效
-; 修改      : EAX、ECX、EDX、旗標
-; 副作用    : 無
-; 演算法    : 上下兩側比列號、左右兩側比欄號，分別和 0 或最大值比較
-; ==================================================
+; IsOnEdge - 1 if the cell lies on the given side of the board
+; in:  cellIndex, direction (DIR_*)
+; out: EAX = 1 on that edge, 0 otherwise or invalid input
+; clobbers: eax, ecx, edx, flags
 IsOnEdge PROC, cellIndex:DWORD, direction:DWORD
     LOCAL gridRow:DWORD, gridCol:DWORD
 
@@ -298,7 +249,7 @@ IsOnEdge PROC, cellIndex:DWORD, direction:DWORD
     test eax, eax
     jz notOnEdge
     mov eax, gridRow
-    xor edx, edx                ; EDX = 要比較的邊界值
+    xor edx, edx                ; EDX = edge value to compare with
     cmp direction, DIR_UP
     je compareEdge
     mov edx, BOARD_ROWS - 1
@@ -321,22 +272,17 @@ notOnEdge:
     ret
 IsOnEdge ENDP
 
-; 玩家編號 → 目標邊。座位固定，所以目標只由編號決定，不必傳整個棋局。
+; player id -> goal edge. Seats are fixed, so the goal depends on the id only.
 .data
     goalSideTable   DWORD P1_GOAL_SIDE, P2_GOAL_SIDE, P3_GOAL_SIDE, P4_GOAL_SIDE
 .code
 
-; ==================================================
-; Procedure : IsGoalCell
-; 功能      : 判斷合法格號是否位於指定玩家的目標邊
-; 輸入      : playerId（0 到 MAX_PLAYERS - 1）、cellIndex
-; 輸出      : EAX = 1 抵達目標邊，0 尚未抵達或輸入無效
-; 修改      : EAX、ECX、EDX、旗標
-; 副作用    : 無
-; 演算法    : 查表取得目標邊，再交給 IsOnEdge。雙人局等同舊版的比較目標列；
-;             四人局的左右兩位就是比較目標欄，BFS 不用改
-; ==================================================
+; IsGoalCell - 1 if the cell is on the player's goal edge
+; in:  playerId (0..MAX_PLAYERS-1), cellIndex
+; out: EAX = 1 goal reached, 0 not yet or invalid input
+; clobbers: eax, ecx, edx, flags
 IsGoalCell PROC, playerId:DWORD, cellIndex:DWORD
+    ; 2P: same as comparing the goal row. 4P: P3/P4 compare the goal column; BFS needs no change
     mov eax, playerId
     cmp eax, MAX_PLAYERS
     jae outsideGoal

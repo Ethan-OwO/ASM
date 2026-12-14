@@ -1,28 +1,23 @@
-; Match：一局的主迴圈。位在所有模組之上，負責把「動作來源」接到 GameManager。
+; Match: the game loop. Sits above every other module and connects action sources to GameManager.
 ;
-;   畫面 → GetNextAction（依目前玩家的來源）→ ApplyAction → 判勝
+;   draw -> GetNextAction (by current player's source) -> ApplyAction -> win check
 ;
-; 規則與提交不知道動作從哪裡來；要換來源只改 playerSource 表：
-;   本機雙人  所有位子 SOURCE_LOCAL
-;   本機四人  同上，只是 InitializeGame 傳 PLAYERS_4P
-;   連線版    自己的位子 SOURCE_LOCAL，其他位子 SOURCE_REMOTE
+; Rules and commit never know where an action came from; to change sources, edit playerSource:
+;   local 2P   every seat SOURCE_LOCAL
+;   local 4P   same, but InitializeGame gets PLAYERS_4P
+;   online     own seat SOURCE_LOCAL, other seats SOURCE_REMOTE
 .data
     playerSource    DWORD MAX_PLAYERS DUP(SOURCE_LOCAL)
     winnerText      BYTE "  Winner: P",0
 
 .code
-; ==================================================
-; Procedure : GetNextAction
-; 功能      : 依目前玩家的來源取得下一步
-; 輸入      : pGame（唯讀）、pAction 輸出位置
-; 輸出      : 無，結果寫入 pAction
-; 修改      : EAX、ECX、EDX、旗標
-; 副作用    : 視來源讀鍵盤（之後也可能讀網路）
-; 演算法    : 查 playerSource[currentPlayer] 後分派。
-;             用比較分派而不是函式指標：INVOKE 間接呼叫要另外宣告 TYPEDEF PROTO，
-;             來源只有兩三種，比較就夠清楚
-; ==================================================
+; GetNextAction - get the next action from the current player's source
+; in:  pGame (read only), pAction (output)
+; out: none; fills pAction
+; clobbers: eax, ecx, edx, flags
 GetNextAction PROC, pGame:PTR GameState, pAction:PTR GameAction
+    ; dispatch by compare instead of a function pointer: an indirect INVOKE needs a
+    ; TYPEDEF PROTO, and there are only two or three sources
     mov edx, pGame
     mov eax, [edx].GameState.currentPlayer
     cmp eax, MAX_PLAYERS
@@ -33,26 +28,19 @@ GetNextAction PROC, pGame:PTR GameState, pAction:PTR GameAction
     invoke ReadLocalAction, pGame, pAction
     ret
 sourceUnavailable:
-    ; SOURCE_REMOTE：連線版在這裡呼叫 ReadRemoteAction(pGame, pAction)
+    ; SOURCE_REMOTE: the online version calls ReadRemoteAction(pGame, pAction) here
     mov edx, pAction
     mov [edx].GameAction.actKind, ACTION_QUIT
     ret
 GetNextAction ENDP
 
-; ==================================================
-; Procedure : RunMatch
-; 功能      : 依模式開一局，直到有人獲勝或玩家離開
-; 輸入      : mode（MODE_LOCAL_2P；其他模式尚未開放，直接返回）
-; 輸出      : 無
-; 修改      : EAX、ECX、EDX、旗標
-; 副作用    : 經由 GameManager 修改 gameData、寫入 Console
-; 演算法    : 1. 依模式設定每個位子的來源與人數，InitializeGame。
-;             2. 迴圈：畫面 → GetNextAction → ACTION_QUIT 就結束 →
-;                ApplyAction。非法動作棋局不變，直接重問同一位玩家。
-;             3. 出現勝者後畫最後局面、顯示勝者並等待按鍵
-; ==================================================
+; RunMatch - play one game until someone wins or the player quits
+; in:  mode (MODE_LOCAL_2P; other modes return at once for now)
+; out: none
+; clobbers: eax, ecx, edx, flags
 RunMatch PROC, mode:DWORD
     LOCAL action:GameAction
+    ; illegal actions leave the game unchanged; the same player is simply asked again
 
     cmp mode, MODE_LOCAL_2P
     jne matchDone
@@ -68,7 +56,7 @@ matchLoop:
     cmp action.actKind, ACTION_QUIT
     je matchDone
     invoke ApplyAction, ADDR gameData, ADDR action
-    ; 連線版：EAX = RESULT_OK 且出手者是 SOURCE_LOCAL 時，在這裡把 action 送給對方
+    ; online: if EAX = RESULT_OK and the mover is SOURCE_LOCAL, send the action to the peer here
     cmp gameData.winner, NO_PLAYER
     je matchLoop
 
@@ -76,7 +64,7 @@ matchLoop:
     mov edx, OFFSET winnerText
     call WriteString
     mov eax, gameData.winner
-    inc eax                     ; 編號從 0 起算，畫面顯示 P1、P2
+    inc eax                     ; ids start at 0; the screen shows P1, P2
     call WriteDec
     call Crlf
     call WaitMsg

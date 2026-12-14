@@ -42,8 +42,17 @@ tests/board_tests.inc 自測（RUN_BOARD_TESTS）
 - EAX、ECX、EDX 可被破壞；用到 EBX、ESI、EDI 寫進 `USES`。
 - `INVOKE` 傳 `ADDR 區域變數` 時 MASM 會用 `lea eax`，同一個 INVOKE 裡不要再傳 EAX。
 - 範圍檢查用無號 `jae`（負數會變成很大的無號數）。讀 BYTE 用 `movzx`，`div` 前清 EDX。
-- 程序上方用統一的註解標頭：Procedure、功能、輸入、輸出、修改、副作用、演算法。
-- `.asm` / `.inc` 用 UTF-8 無 BOM、CRLF（`.gitattributes` 設 `-text`，Git 不會自動轉換）。中文只寫在註解，字串用 ASCII。
+- 程式碼註解一律用英文。每個程序上方用四行精簡標頭，不寫的演算法細節改成程序內的行內註解：
+
+```asm
+; ResetPlayers - put the active players on their start cells
+; in:  pPlayers, playerCount
+; out: none
+; clobbers: eax, ecx, edx, flags
+```
+
+  `clobbers` 只列會被改掉、又沒有寫在 `USES` 裡的暫存器與旗標。
+- `.asm` / `.inc` 用 UTF-8 無 BOM、CRLF（`.gitattributes` 設 `-text`，Git 不會自動轉換）。註解與字串都用英文（實際上全檔 ASCII）。
 
 ## 測試
 
