@@ -32,7 +32,8 @@ __pycache__/
 /tmp/
 /temp/
 
-# 參考錄影與擷取用暫存資料。保留 tests/ 的棋譜和文件連結的 PDF。
+# 參考錄影、PDF 與擷取用暫存資料，不進版本控制。
+*.[Pp][Dd][Ff]
 *.[Mm][Pp]4
 *.[Mm][Oo][Vv]
 *.[Mm]4[Vv]
@@ -40,4 +41,4 @@ __pycache__/
 *.[Mm][Kk][Vv]
 *.[Ww][Ee][Bb][Mm]
 /frames/
-/output/frames/
+/output/

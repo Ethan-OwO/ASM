@@ -13,13 +13,13 @@
 
 左上角為 (0, 0)，列向下增加，欄向右增加，兩軸皆為 0–8。兩個起點都在中央欄。空盤忽略對手時，各走 8 條邊即可到達目標列。`FIRST_PLAYER` 可改先手，玩家代號、顏色與目標保持固定。
 
-[影片逐手資料](tests/video_79.csv) 是一局觀察紀錄。第 79 手藍方由 (1, 2) 到 (0, 2) 獲勝。影片曾出現直跳提示，全局未執行直跳或側跳。其他終點及跳躍條件由已確認的專案規格和獨立案例驗收。先前的影片分析報告保留當時比較用的版本資訊，開發以本文件為準。
+跳躍與終點條件依本文件規格及第 10 節的獨立案例驗收。
 
 ## 2. 棋盤預覽與 Console 配置
 
 ### 2.1 初始棋局
 
-小視窗預覽如下。為了讓純文字能看見棋格，以下用 `[]` 表示有底色的兩個空白字元。測試行是 x86 模擬執行所得，尚待 Windows 實機核對。`NOT ACTIVE` 提醒使用者目前只有按鍵圖例。
+小視窗預覽如下。為了讓純文字能看見棋格，以下用 `[]` 表示有底色的兩個空白字元。測試行是預期輸出，尚待 Windows 實機核對。`NOT ACTIVE` 提醒使用者目前只有按鍵圖例。
 
 ```text
  CROSSGRID                                PHASE 2   /   LOCAL 2P PREVIEW
@@ -69,7 +69,7 @@
 | 原點、右下格左上角 | (4, 3)、(68, 35) | (4, 3)、(36, 19) |
 | 側欄 x、測試區 y | 78、39 | 42、21 |
 
-主配置水平和垂直的格與間隙比例都是 3 比 1。當等寬字元高度約是寬度兩倍，棋盤視覺接近正方形。精簡配置縮小棋格，保留容納牆的空隙。版面由 `config.inc` 的尺寸推導，`console.inc` 僅保存選定的 `tileWidth`、`tileHeight`、`panelX`、`footerY` 四個 DWORD。
+主配置水平和垂直的格與間隙比例都是 3 比 1。當等寬字元高度約是寬度兩倍，棋盤視覺接近正方形。精簡配置縮小棋格，保留容納牆的空隙。版面由 `config.inc` 的尺寸推導，`render.inc` 僅保存選定的 `tileWidth`、`tileHeight`、`panelX`、`footerY` 四個 DWORD。
 
 - `dx = tileWidth + GAP_W`，`dy = tileHeight + GAP_H`。棋盤寬為 `BOARD_COLS × dx − GAP_W`，高為 `BOARD_ROWS × dy − GAP_H`。
 - `GridToScreen(r,c)` 接受界內格子，回傳 `EAX = ORIGIN_X + c × dx`、`EDX = ORIGIN_Y + r × dy`。僅 `PositionAt` 將其縮成 `Gotoxy` 的 DL、DH。
@@ -104,17 +104,45 @@
 
 [main.asm](main.asm) 必須保留 `INCLUDE Irvine32.inc`、`main EQU start@0`、`.data`、`.code`、`main PROC`、`exit`、`main ENDP` 與 `END main`。專案內各檔由主檔用 `INCLUDE` 引入一次，避免模組相互引入。階段測試由 `RUN_BOARD_TESTS` 控制。
 
+```text
+ASM/
+├── main.asm               Main：課程入口、正式棋局 gameData、依序 INCLUDE 各模組
+├── make.bat               課程原版建置批次檔（不修改，須在根目錄執行）
+├── src/
+│   ├── config.inc         Config：尺寸、牆數、方向、起點、結構、顏色、前向宣告
+│   ├── core/
+│   │   ├── board.inc      Board：格號／錨點換算、牆表、查邊、單步通路、目標列
+│   │   └── player.inc     Player：玩家位置與庫存（後續加 MovePlayer、SpendWall）
+│   ├── rules/
+│   │   ├── path.inc       Pathfinding：BFS（Phase 4，目前為空）
+│   │   └── rules.inc      Rules：移動、跳躍、放牆驗證（Phase 3–4，目前為空）
+│   ├── game/
+│   │   └── game.inc       GameManager：初始化，後續負責提交、換手、判勝、重開
+│   └── ui/
+│       ├── input.inc      Input：按鍵轉命令、游標（Phase 5，目前為空）
+│       └── render.inc     Renderer：版面選擇、座標換算、棋盤／牆／棋子／側欄
+├── tests/
+│   └── board_tests.inc    階段自測，RUN_BOARD_TESTS 開啟時編進 main.exe
+└── docs/
+    ├── ARCHITECTURE.md    本文件：規格與架構
+    └── TESTING.md         Windows 實機驗收步驟與結果
+```
+
 | 檔案 | 邏輯模組 | 責任及進度 |
 |---|---|---|
-| [main.asm](main.asm) | Main | 入口與正式棋局實例。依序初始化、繪製、選用測試、離開。互動迴圈待後續階段 |
-| [config.inc](config.inc) | Config | 棋盤與錨點尺寸、牆數、方向、起點、目標列、結構、前向宣告及介面常數 |
-| [model.inc](model.inc) | Board、Player | 棋格、牆表與相鄰查詢。玩家位置及剩餘牆數由 Player 負責 |
-| [game.inc](game.inc) | GameManager | 初始化已存在。後續負責驗證後提交、換手、判勝及重新開始 |
-| [console.inc](console.inc) | Input、Renderer | 已有預覽。後續分區處理鍵盤、游標、畫面與提示 |
-| `rules.inc` | Rules | Phase 3 起加入移動與跳躍驗證，Phase 4 加入放牆檢查 |
-| `path.inc` | Pathfinding | Phase 4 實作 BFS，僅依賴棋盤的純查詢 |
-| [board_tests.inc](board_tests.inc) | 階段測試 | 使用局部測試棋局，不能改動正式 `gameData` |
-| `ARCHITECTURE.md`、[TESTING.md](TESTING.md) | 設計與驗證紀錄 | 本文件定義規格。測試文件記錄實際結果及 [79 手資料](tests/video_79.csv) 的格式 |
+| [main.asm](../main.asm) | Main | 入口與正式棋局實例。依序初始化、繪製、選用測試、離開。互動迴圈待後續階段 |
+| [src/config.inc](../src/config.inc) | Config | 棋盤與錨點尺寸、牆數、方向、起點、目標列、結構、前向宣告及介面常數 |
+| [src/core/board.inc](../src/core/board.inc) | Board | 棋格、牆表與相鄰查詢，全部是純查詢或只寫指定牆表 |
+| [src/core/player.inc](../src/core/player.inc) | Player | 玩家位置及剩餘牆數 |
+| [src/rules/path.inc](../src/rules/path.inc) | Pathfinding | Phase 4 實作 BFS，僅依賴棋盤的純查詢 |
+| [src/rules/rules.inc](../src/rules/rules.inc) | Rules | Phase 3 起加入移動與跳躍驗證，Phase 4 加入放牆檢查 |
+| [src/game/game.inc](../src/game/game.inc) | GameManager | 初始化已存在。後續負責驗證後提交、換手、判勝及重新開始 |
+| [src/ui/input.inc](../src/ui/input.inc) | Input | Phase 5 加入鍵盤、游標與模式切換 |
+| [src/ui/render.inc](../src/ui/render.inc) | Renderer | 已有靜態預覽。後續加入局部重畫、預覽與提示 |
+| [tests/board_tests.inc](../tests/board_tests.inc) | 階段測試 | 使用局部測試棋局，不能改動正式 `gameData` |
+| `docs/ARCHITECTURE.md`、[docs/TESTING.md](TESTING.md) | 設計與驗證紀錄 | 本文件定義規格。測試文件記錄 Windows 實機結果 |
+
+**INCLUDE 規則**：只有 `main.asm` 可以 INCLUDE，模組之間不互相 INCLUDE。順序依相依關係排列：Board、Player → Pathfinding → Rules → GameManager → Input、Renderer → tests。路徑寫成 `INCLUDE src\core\board.inc`，以 `make.bat` 所在的根目錄為基準，所以 `make.bat` 不必修改。新增功能時，把程序放進對應模組的檔案，不要另開平行的檔案；確實需要新檔時，同時更新本節與 `main.asm`。
 
 ### 3.2 模組相依圖
 
@@ -185,7 +213,7 @@ flowchart TD
 
 ### 4.1 編譯期常數
 
-以下摘自 [config.inc](config.inc)。兩軸都由 `BOARD_SIZE` 推導，初始牆數和先手可獨立設定。`EQU` 不占執行期陣列空間。
+以下摘自 [src/config.inc](../src/config.inc)。兩軸都由 `BOARD_SIZE` 推導，初始牆數和先手可獨立設定。`EQU` 不占執行期陣列空間。
 
 ```asm
 BOARD_SIZE          EQU 9
@@ -220,7 +248,7 @@ WALL_HORIZONTAL     EQU 1
 WALL_VERTICAL       EQU 2
 ```
 
-- 組譯時檢查邊長為至少 3 的奇數、庫存非負、先手為兩個有效玩家之一。調整後應重新驗證版面。影片測資固定使用本版參數。
+- 組譯時檢查邊長為至少 3 的奇數、庫存非負、先手為兩個有效玩家之一。調整後應重新驗證版面。
 - `WALL_COUNT` 是錨點容量。正式對局應滿足「非空錨點數 + 雙方剩餘牆數 = `MAX_PLAYERS × INITIAL_WALL_COUNT`」，目前合計 20。
 - `wallAt` 僅可記錄空、水平、垂直。`wallOwner` 記錄放置者 0 或 1，空值為 `OWNER_NONE = FFh`。查邊、碰撞、移動及 BFS 不接受所有權表作為判斷依據。
 
@@ -419,7 +447,7 @@ P1 在 (6, 0)，P2 在 (8, 4)，已有 H(5, 0) 和 V(6, 0)。下圖只截取左�
 
 ## 9. Phase 2 的實際相依關係
 
-`main.asm` 先引入 `Irvine32.inc`、`config.inc`，再定義 `gameData` 與入口。後續依序引入 `model.inc`、`game.inc`、`console.inc` 及選用的 `board_tests.inc`。測試關閉時，宣告、呼叫、檔案引入三處一起排除。
+`main.asm` 先引入 `Irvine32.inc`、`src\config.inc`，再定義 `gameData` 與入口。後續依序引入 `board.inc`、`player.inc`、`path.inc`、`rules.inc`、`game.inc`、`input.inc`、`render.inc` 及選用的 `tests\board_tests.inc`。其中 `path.inc`、`rules.inc`、`input.inc` 目前只有註解。測試關閉時，宣告、呼叫、檔案引入三處一起排除。
 
 | 呼叫端 | 直接相依或處理內容 |
 |---|---|
@@ -431,13 +459,13 @@ P1 在 (6, 0)，P2 在 (8, 4)，已有 H(5, 0) 和 V(6, 0)。下圖只截取左�
 | `DrawBoard` | `ChooseLayout`、`DrawColumnLabels`、逐列 `DrawBoardRow`、`DrawWalls`、`DrawPlayers`、`DrawStatus`。`GridToScreen` 負責座標，`PositionAt`、`PrintAt`、`PaintBlock` 封裝輸出。`DrawPlayers` 讀取 `IndexToCell` |
 | `RunBoardTests` | 以局部棋局或牆表執行六組檢查，用 `ReportBoardTest` 輸出。`TestAnchors` 逐一呼叫 `TestWallSpan`，與 `TestOpenEdges` 共用 `TestAllNeighbors` |
 
-`rules.inc`、`path.inc`、`HasWon`、`TryMove`、`TryPlaceWall` 與輸入處理依第 11.3 節逐步加入。目前沒有執行遊戲回合或 BFS。`wallOwner` 僅在初始化、繪圖與測試讀寫，`model.inc` 的通路查詢完全不接收它。
+`rules.inc`、`path.inc`、`HasWon`、`TryMove`、`TryPlaceWall` 與輸入處理依第 11.3 節逐步加入。目前沒有執行遊戲回合或 BFS。`wallOwner` 僅在初始化、繪圖與測試讀寫，`board.inc` 的通路查詢完全不接收它。
 
 ## 10. 測試案例
 
 ### 10.1 Phase 2 棋盤與資料
 
-可重跑的六組測試與 Windows 驗收案例見 [TESTING.md](TESTING.md)。影片回歸資料存於 [tests/video_79.csv](tests/video_79.csv)，每一列包含動作、操作後雙方位置與庫存、兩張完整牆表、保留的行動者和結局。資料由測試使用，不引入正式程式。
+可重跑的六組測試與 Windows 驗收案例見 [TESTING.md](TESTING.md)。
 
 以下 T01–T28 是**後續整合驗收**，不代表當前已啟用互動。各列獨立，「新局」由 P2 行動。指定局面可在測試中直接設置，未指定時由 P1 行動，預置牆依序由 P2、P1 交替放置並扣除庫存。預覽、取消或失敗後，`SIZEOF GameState` 的 148 bytes 必須全部不變，另核對提示和模式。
 
@@ -505,8 +533,8 @@ P1 在 (6, 0)，P2 在 (8, 4)，已有 H(5, 0) 和 V(6, 0)。下圖只截取左�
 
 | 階段 | 工作 | 驗收重點 |
 |---|---|---|
-| 1 需求修訂 | 已確認棋盤、10 道牆、藍方先手及雙表 | 規格與影片證據分開記錄 |
-| 2 同步既有棋盤 | 既有設定、棋盤查詢、初始化、靜態預覽與測試 | 已做相容組譯及 x86 模擬，Windows 驗收見 TESTING.md |
+| 1 需求修訂 | 已確認棋盤、10 道牆、藍方先手及雙表 | 規格集中在本文件 |
+| 2 同步既有棋盤 | 既有設定、棋盤查詢、初始化、靜態預覽與測試 | Windows 實機驗收見 TESTING.md |
 | 3 移動與回合 | 合法落點、跳躍、換手、判勝 | T01–T08、T19、T21–T22、T24，可先用局部測試資料 |
 | 4 放牆與雙方搜尋 | 幾何驗證、副本、BFS、正式提交 | T09–T17、T25、T28 的資料結果 |
 | 5 操作介面 | 鍵盤、顏色、預覽、旋轉與取消 | T18、T26–T28 和放牆成功失敗回饋 |
