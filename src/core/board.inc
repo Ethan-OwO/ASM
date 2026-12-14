@@ -283,30 +283,65 @@ noNeighbor:
 GetOpenNeighbor ENDP
 
 ; ==================================================
-; Procedure : IsGoalCell
-; 功能      : 判斷合法格號是否位於指定玩家的目標列
-; 輸入      : playerId、cellIndex
-; 輸出      : EAX = 1 抵達目標列，0 尚未抵達或輸入無效
+; Procedure : IsOnEdge
+; 功能      : 判斷格子是否貼著棋盤的某一側邊緣
+; 輸入      : cellIndex、direction（DIR_UP / DIR_RIGHT / DIR_DOWN / DIR_LEFT）
+; 輸出      : EAX = 1 在該側邊緣，0 不在或輸入無效
 ; 修改      : EAX、ECX、EDX、旗標
 ; 副作用    : 無
-; 演算法    : 先檢查玩家和格號，只比較列號，涵蓋最左及最右的終點
+; 演算法    : 上下兩側比列號、左右兩側比欄號，分別和 0 或最大值比較
 ; ==================================================
-IsGoalCell PROC, playerId:DWORD, cellIndex:DWORD
+IsOnEdge PROC, cellIndex:DWORD, direction:DWORD
     LOCAL gridRow:DWORD, gridCol:DWORD
 
-    cmp playerId, MAX_PLAYERS
-    jae outsideGoal
     invoke IndexToCell, cellIndex, ADDR gridRow, ADDR gridCol
     test eax, eax
-    jz outsideGoal
-    mov ecx, P1_GOAL_ROW
-    cmp playerId, PLAYER_ONE
-    je compareGoal
-    mov ecx, P2_GOAL_ROW
-compareGoal:
-    xor eax, eax
-    cmp gridRow, ecx
+    jz notOnEdge
+    mov eax, gridRow
+    xor edx, edx                ; EDX = 要比較的邊界值
+    cmp direction, DIR_UP
+    je compareEdge
+    mov edx, BOARD_ROWS - 1
+    cmp direction, DIR_DOWN
+    je compareEdge
+    mov eax, gridCol
+    xor edx, edx
+    cmp direction, DIR_LEFT
+    je compareEdge
+    mov edx, BOARD_COLS - 1
+    cmp direction, DIR_RIGHT
+    jne notOnEdge
+compareEdge:
+    cmp eax, edx
     sete al
+    movzx eax, al
+    ret
+notOnEdge:
+    xor eax, eax
+    ret
+IsOnEdge ENDP
+
+; 玩家編號 → 目標邊。座位固定，所以目標只由編號決定，不必傳整個棋局。
+.data
+    goalSideTable   DWORD P1_GOAL_SIDE, P2_GOAL_SIDE, P3_GOAL_SIDE, P4_GOAL_SIDE
+.code
+
+; ==================================================
+; Procedure : IsGoalCell
+; 功能      : 判斷合法格號是否位於指定玩家的目標邊
+; 輸入      : playerId（0 到 MAX_PLAYERS - 1）、cellIndex
+; 輸出      : EAX = 1 抵達目標邊，0 尚未抵達或輸入無效
+; 修改      : EAX、ECX、EDX、旗標
+; 副作用    : 無
+; 演算法    : 查表取得目標邊，再交給 IsOnEdge。雙人局等同舊版的比較目標列；
+;             四人局的左右兩位就是比較目標欄，BFS 不用改
+; ==================================================
+IsGoalCell PROC, playerId:DWORD, cellIndex:DWORD
+    mov eax, playerId
+    cmp eax, MAX_PLAYERS
+    jae outsideGoal
+    mov eax, goalSideTable[eax*TYPE DWORD]
+    invoke IsOnEdge, cellIndex, eax
     ret
 outsideGoal:
     xor eax, eax

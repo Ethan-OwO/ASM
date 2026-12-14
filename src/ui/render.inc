@@ -280,7 +280,8 @@ drawBluePawn:
 nextPawn:
     add edi, SIZEOF PlayerState
     inc esi
-    cmp esi, MAX_PLAYERS
+    mov eax, pGame
+    cmp esi, [eax].GameState.playerCount
     jb drawPawn
     ret
 DrawPlayers ENDP

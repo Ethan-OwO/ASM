@@ -4,27 +4,82 @@
 ; 牆表只讀 wallAt，不讀 wallOwner。
 
 ; ==================================================
+; Procedure : AppendMove
+; 功能      : 把落點加進清單，已經在清單裡就不重複加
+; 輸入      : pMoves、moveCount（目前筆數）、cellIndex
+; 輸出      : EAX = 新的筆數
+; 修改      : EAX、ECX、EDX、旗標，EBX 由 USES 保存
+; 副作用    : 不重複時寫入 pMoves[moveCount]
+; 演算法    : 線性搜尋。四人局兩個方向的側跳可能落在同一個斜角格，
+;             去重後 ValidateMove 與畫面提示看到的都是集合
+; ==================================================
+AppendMove PROC USES ebx, pMoves:PTR DWORD, moveCount:DWORD, cellIndex:DWORD
+    mov ebx, pMoves
+    mov ecx, moveCount
+    mov edx, cellIndex
+searchDuplicate:
+    test ecx, ecx
+    jz appendNew
+    dec ecx
+    cmp [ebx+ecx*TYPE DWORD], edx
+    jne searchDuplicate
+    mov eax, moveCount
+    ret
+appendNew:
+    mov ecx, moveCount
+    mov [ebx+ecx*TYPE DWORD], edx
+    lea eax, [ecx+1]
+    ret
+AppendMove ENDP
+
+; ==================================================
+; Procedure : AddLanding
+; 功能      : 落點存在且沒有人站時才加入清單
+; 輸入      : pGame（唯讀）、pMoves、moveCount、cellIndex（可為 NO_CELL）
+; 輸出      : EAX = 新的筆數
+; 修改      : EAX、ECX、EDX、旗標
+; 副作用    : 可能寫入 pMoves 一筆
+; 演算法    : NO_CELL 表示被牆或邊界擋住；GetPlayerAt 不是 NO_PLAYER 表示有棋子
+; ==================================================
+AddLanding PROC, pGame:PTR GameState, pMoves:PTR DWORD, moveCount:DWORD, cellIndex:DWORD
+    cmp cellIndex, NO_CELL
+    je landingSkipped
+    invoke GetPlayerAt, pGame, cellIndex
+    cmp eax, NO_PLAYER
+    jne landingSkipped
+    invoke AppendMove, pMoves, moveCount, cellIndex
+    ret
+landingSkipped:
+    mov eax, moveCount
+    ret
+AddLanding ENDP
+
+; ==================================================
 ; Procedure : BuildLegalMoves
 ; 功能      : 列舉指定玩家這一步所有合法落點（一般移動、直跳、側跳）
 ; 輸入      : pGame（唯讀）、playerId、pMoves 指向 MAX_MOVES 個 DWORD
-; 輸出      : EAX = 落點數 0 到 MAX_MOVES；玩家編號無效時為 0
+; 輸出      : EAX = 落點數 0 到 MAX_MOVES；玩家編號不在本局時為 0
 ; 修改      : EAX、ECX、EDX、旗標，EBX、ESI、EDI 由 USES 保存
 ; 副作用    : 只寫入 pMoves 前 EAX 個 DWORD
 ; 演算法    : 對四個方向各問一次 GetOpenNeighbor：
 ;             1. 被擋或越界就略過。
-;             2. 鄰格不是對手就是一般落點。
-;             3. 鄰格是對手時，再從對手同方向問一次；通就是直跳。
-;             4. 直跳不通（牆或邊界）才從對手往左右兩個垂直方向各問一次。
-;             對手只佔一個方向，所以最多 3 + 2 = MAX_MOVES 個，且不會重複。
+;             2. 鄰格沒人就是一般落點。
+;             3. 鄰格有人（任何一位對手）時，再從他同方向問一次；
+;                通而且沒人就是直跳。
+;             4. 直跳不行（牆、邊界或後方還有棋子，不能一次跳兩人）時，
+;                才從他往左右兩個垂直方向各問一次，落點同樣要沒人。
+;             雙人局只有一位對手，結果和舊版完全相同；四人局可能有多個方向
+;             同時有人，所以落點用 AppendMove 去重。
 ; ==================================================
 BuildLegalMoves PROC USES ebx esi edi, pGame:PTR GameState, playerId:DWORD, pMoves:PTR DWORD
-    LOCAL pWalls:DWORD, myCell:DWORD, oppCell:DWORD, direction:DWORD, sideDir:DWORD
+    LOCAL pWalls:DWORD, myCell:DWORD, nextCell:DWORD, jumpCell:DWORD, direction:DWORD, sideDir:DWORD
 
     xor edi, edi                        ; EDI = 已寫入的落點數
-    cmp playerId, MAX_PLAYERS
+    mov esi, pGame                      ; ESI = 棋局
+    mov eax, playerId
+    cmp eax, [esi].GameState.playerCount
     jae movesDone
 
-    mov esi, pGame
     lea eax, [esi].GameState.wallAt
     mov pWalls, eax
     lea ebx, [esi].GameState.players
@@ -32,32 +87,32 @@ BuildLegalMoves PROC USES ebx esi edi, pGame:PTR GameState, playerId:DWORD, pMov
     imul eax, eax, SIZEOF PlayerState
     mov ecx, [ebx+eax].PlayerState.cellId
     mov myCell, ecx
-    ; 雙人局：對手編號 = (MAX_PLAYERS - 1) - 自己
-    mov eax, MAX_PLAYERS - 1
-    sub eax, playerId
-    imul eax, eax, SIZEOF PlayerState
-    mov ecx, [ebx+eax].PlayerState.cellId
-    mov oppCell, ecx
 
-    mov esi, pMoves                     ; ESI = 落點清單
+    mov ebx, pMoves                     ; EBX = 落點清單
     mov direction, DIR_UP
 nextDirection:
     invoke GetOpenNeighbor, pWalls, myCell, direction
     cmp eax, NO_CELL
     je directionDone
-    cmp eax, oppCell
-    je tryStraightJump
-    mov [esi+edi*TYPE DWORD], eax
-    inc edi
+    mov nextCell, eax
+    invoke GetPlayerAt, esi, eax
+    cmp eax, NO_PLAYER
+    jne tryStraightJump
+    invoke AppendMove, ebx, edi, nextCell
+    mov edi, eax
     jmp directionDone
 
 tryStraightJump:
-    ; 對手後方同方向：GetOpenNeighbor 同時處理牆與邊界
-    invoke GetOpenNeighbor, pWalls, oppCell, direction
+    ; 鄰格有人：看他後方同方向。GetOpenNeighbor 同時處理牆與邊界
+    invoke GetOpenNeighbor, pWalls, nextCell, direction
     cmp eax, NO_CELL
     je trySideJumps
-    mov [esi+edi*TYPE DWORD], eax
-    inc edi
+    mov jumpCell, eax
+    invoke GetPlayerAt, esi, eax
+    cmp eax, NO_PLAYER
+    jne trySideJumps                    ; 後方還有人，視同被擋
+    invoke AppendMove, ebx, edi, jumpCell
+    mov edi, eax
     jmp directionDone
 
 trySideJumps:
@@ -66,21 +121,16 @@ trySideJumps:
     inc eax
     and eax, DIR_COUNT - 1
     mov sideDir, eax
-    invoke GetOpenNeighbor, pWalls, oppCell, sideDir
-    cmp eax, NO_CELL
-    je trySecondSide
-    mov [esi+edi*TYPE DWORD], eax
-    inc edi
-trySecondSide:
+    invoke GetOpenNeighbor, pWalls, nextCell, sideDir
+    invoke AddLanding, esi, ebx, edi, eax
+    mov edi, eax
     mov eax, sideDir
     add eax, DIR_COUNT / 2
     and eax, DIR_COUNT - 1
     mov sideDir, eax
-    invoke GetOpenNeighbor, pWalls, oppCell, sideDir
-    cmp eax, NO_CELL
-    je directionDone
-    mov [esi+edi*TYPE DWORD], eax
-    inc edi
+    invoke GetOpenNeighbor, pWalls, nextCell, sideDir
+    invoke AddLanding, esi, ebx, edi, eax
+    mov edi, eax
 
 directionDone:
     inc direction
@@ -104,7 +154,9 @@ BuildLegalMoves ENDP
 ValidateMove PROC USES ebx, pGame:PTR GameState, playerId:DWORD, targetCell:DWORD
     LOCAL moves[MAX_MOVES]:DWORD
 
-    cmp playerId, MAX_PLAYERS
+    mov edx, pGame
+    mov eax, playerId
+    cmp eax, [edx].GameState.playerCount
     jae moveBadPlayer
     ; NO_CELL 與其他越界值在這裡擋掉
     cmp targetCell, CELL_COUNT
@@ -210,14 +262,16 @@ CheckWallGeometry ENDP
 ; 副作用    : 只寫入堆疊上的牆表副本
 ; 演算法    : 依 ARCHITECTURE.md 放牆表的順序檢查：玩家與庫存、幾何，
 ;             最後把正式 wallAt 複製到 LOCAL 副本、試放，
-;             對每位玩家從目前位置跑 HasPathToGoal，任一方為 0 就拒絕
+;             對本局每位玩家（playerCount 位）從目前位置跑 HasPathToGoal，
+;             任一方為 0 就拒絕
 ; ==================================================
 ValidateWall PROC USES ebx esi edi, pGame:PTR GameState, playerId:DWORD, gridRow:DWORD, gridCol:DWORD, wallKind:DWORD
     LOCAL trialWalls[WALL_COUNT]:BYTE
 
-    cmp playerId, MAX_PLAYERS
-    jae wallBadPlayer
     mov esi, pGame
+    mov eax, playerId
+    cmp eax, [esi].GameState.playerCount
+    jae wallBadPlayer
     lea ebx, [esi].GameState.players
     mov eax, playerId
     imul eax, eax, SIZEOF PlayerState
@@ -249,7 +303,8 @@ checkPlayerPath:
     jz wallBlocksPath
     add ebx, SIZEOF PlayerState
     inc esi
-    cmp esi, MAX_PLAYERS
+    mov edx, pGame
+    cmp esi, [edx].GameState.playerCount
     jb checkPlayerPath
     mov eax, RESULT_OK
     ret

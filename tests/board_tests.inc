@@ -17,7 +17,7 @@
 ; 輸出      : EAX = 1 通過，0 失敗
 ; 修改      : EAX、ECX、EDX、旗標，ESI、EDI 由 USES 保存
 ; 副作用    : 只使用局部棋局
-; 演算法    : 先污染所有欄位，重設後逐欄檢查玩家及兩張表
+; 演算法    : 先污染所有欄位，重設後逐欄檢查玩家、空位子、人數、勝者及兩張表
 ; ==================================================
 TestGameReset PROC USES esi edi
     LOCAL fixture:GameState
@@ -28,18 +28,26 @@ TestGameReset PROC USES esi edi
     mov al, 0A5h
     cld
     rep stosb
-    invoke InitializeGame, esi
+    invoke InitializeGame, esi, PLAYERS_2P
     cmp [esi].GameState.currentPlayer, FIRST_PLAYER
     jne resetFailed
     lea edi, [esi].GameState.players
     cmp [edi].PlayerState.cellId, P1_START_CELL
     jne resetFailed
-    cmp [edi].PlayerState.remainingWalls, INITIAL_WALL_COUNT
+    cmp [edi].PlayerState.remainingWalls, WALLS_2P
     jne resetFailed
     add edi, SIZEOF PlayerState
     cmp [edi].PlayerState.cellId, P2_START_CELL
     jne resetFailed
-    cmp [edi].PlayerState.remainingWalls, INITIAL_WALL_COUNT
+    cmp [edi].PlayerState.remainingWalls, WALLS_2P
+    jne resetFailed
+    ; 雙人局沒上場的位子是空的
+    add edi, SIZEOF PlayerState
+    cmp [edi].PlayerState.cellId, NO_CELL
+    jne resetFailed
+    cmp [esi].GameState.playerCount, PLAYERS_2P
+    jne resetFailed
+    cmp [esi].GameState.winner, NO_PLAYER
     jne resetFailed
 
     xor edi, edi
@@ -382,7 +390,7 @@ TestWallOwners PROC USES esi edi
     LOCAL fixture:GameState
 
     lea esi, fixture
-    invoke InitializeGame, esi
+    invoke InitializeGame, esi, PLAYERS_2P
     lea edi, [esi].GameState.wallAt
     mov [esi].GameState.wallOwner, PLAYER_ONE
     invoke IsWallBetween, edi, 0, 1
@@ -407,7 +415,7 @@ TestWallOwners PROC USES esi edi
     invoke GetOpenNeighbor, edi, 0, DIR_DOWN
     cmp eax, BOARD_COLS
     jne ownerFailed
-    invoke InitializeGame, esi
+    invoke InitializeGame, esi, PLAYERS_2P
     cmp [esi].GameState.wallAt, WALL_NONE
     jne ownerFailed
     cmp [esi].GameState.wallOwner, OWNER_NONE
@@ -444,7 +452,7 @@ TestWallOwners ENDP
 ; 演算法    : InitializeGame 後覆寫兩個 cellId
 ; ==================================================
 PlaceFixture PROC USES esi, pGame:PTR GameState, p1Cell:DWORD, p2Cell:DWORD
-    invoke InitializeGame, pGame
+    invoke InitializeGame, pGame, PLAYERS_2P
     mov esi, pGame
     lea esi, [esi].GameState.players
     mov eax, p1Cell
@@ -530,7 +538,7 @@ TestMoves PROC USES esi
     LOCAL fixture:GameState
 
     lea esi, fixture
-    invoke InitializeGame, esi
+    invoke InitializeGame, esi, PLAYERS_2P
     invoke ExpectMoves, esi, PLAYER_TWO, OFFSET startMoves, LENGTHOF startMoves
     test eax, eax
     jz movesFailed
@@ -632,7 +640,7 @@ TestWalls PROC USES esi edi
 
     lea esi, fixture
     lea edi, [esi].GameState.wallAt
-    invoke InitializeGame, esi
+    invoke InitializeGame, esi, PLAYERS_2P
 
     ; 範圍、方向、玩家編號；邊上的錨點合法
     invoke ExpectWall, esi, PLAYER_ONE, WALL_ROWS, 0, WALL_HORIZONTAL, ERR_WALL_RANGE
@@ -669,7 +677,7 @@ TestWalls PROC USES esi edi
     lea edx, [esi].GameState.players
     cmp [edx].PlayerState.remainingWalls, 0
     jne wallsFailed
-    mov [edx].PlayerState.remainingWalls, INITIAL_WALL_COUNT
+    mov [edx].PlayerState.remainingWalls, WALLS_2P
 
     ; T10、T11：已有 H(3,3)
     invoke WriteWall, edi, 3, 3, WALL_HORIZONTAL
@@ -702,11 +710,11 @@ TestWalls PROC USES esi edi
     cmp eax, WALL_NONE
     jne wallsFailed
     lea edx, [esi].GameState.players
-    cmp [edx].PlayerState.remainingWalls, INITIAL_WALL_COUNT
+    cmp [edx].PlayerState.remainingWalls, WALLS_2P
     jne wallsFailed
 
     ; T10：已有 V(3,3)
-    invoke InitializeGame, esi
+    invoke InitializeGame, esi, PLAYERS_2P
     invoke WriteWall, edi, 3, 3, WALL_VERTICAL
     invoke ExpectWall, esi, PLAYER_TWO, 3, 3, WALL_HORIZONTAL, ERR_WALL_OCCUPIED
     test eax, eax
@@ -726,6 +734,222 @@ wallsFailed:
     xor eax, eax
     ret
 TestWalls ENDP
+
+; ---------- 四人版預留與 GameManager（docs/TESTING.md 的 T30–T36） ----------
+.data
+    fourText      BYTE "4P setup",0
+    crowdText     BYTE "Crowd jumps",0
+    actionText    BYTE "Actions",0
+    ; T32：P1 (4,4)、P2 (3,4)、P3 (2,4)、P4 (3,5)
+    t32Moves      DWORD 3 * BOARD_COLS + 3, 4 * BOARD_COLS + 3, 4 * BOARD_COLS + 5, 5 * BOARD_COLS + 4
+    ; T33：P1 (4,4)、P2 (3,4)、P3 (2,4)、P4 (4,5)，加 V(3,5)
+    t33Moves      DWORD 3 * BOARD_COLS + 3, 3 * BOARD_COLS + 5, 5 * BOARD_COLS + 5, 5 * BOARD_COLS + 4, 4 * BOARD_COLS + 3
+
+.code
+; ==================================================
+; Procedure : TestFourPlayerSetup
+; 功能      : 四人局初始化、目標邊與換手（T30、T31）
+; 輸入      : 無
+; 輸出      : EAX = 1 通過，0 失敗
+; 修改      : EAX、ECX、EDX、旗標，ESI、EDI 由 USES 保存
+; 副作用    : 只使用局部棋局
+; 演算法    : 人數 3 要被拒絕；4 人時檢查出生格與每人 5 道牆；
+;             左右兩位的目標是第 8 欄與第 0 欄；換手 3 → 0，雙人局 1 → 0 → 1
+; ==================================================
+TestFourPlayerSetup PROC USES esi edi
+    LOCAL fixture:GameState
+
+    lea esi, fixture
+    invoke InitializeGame, esi, 3
+    cmp eax, ERR_BAD_PLAYER_COUNT
+    jne fourFailed
+    invoke InitializeGame, esi, PLAYERS_4P
+    cmp eax, RESULT_OK
+    jne fourFailed
+    cmp [esi].GameState.playerCount, PLAYERS_4P
+    jne fourFailed
+    lea edi, [esi].GameState.players
+    cmp [edi].PlayerState.cellId, P1_START_CELL
+    jne fourFailed
+    cmp [edi + SIZEOF PlayerState].PlayerState.cellId, P2_START_CELL
+    jne fourFailed
+    cmp [edi + 2 * SIZEOF PlayerState].PlayerState.cellId, P3_START_CELL
+    jne fourFailed
+    cmp [edi + 3 * SIZEOF PlayerState].PlayerState.cellId, P4_START_CELL
+    jne fourFailed
+    cmp [edi].PlayerState.remainingWalls, WALLS_4P
+    jne fourFailed
+    cmp [edi + 3 * SIZEOF PlayerState].PlayerState.remainingWalls, WALLS_4P
+    jne fourFailed
+
+    ; T30：目標邊
+    invoke IsGoalCell, PLAYER_THREE, 0 * BOARD_COLS + (BOARD_COLS - 1)
+    test eax, eax
+    jz fourFailed
+    invoke IsGoalCell, PLAYER_THREE, 4 * BOARD_COLS + 0
+    test eax, eax
+    jnz fourFailed
+    invoke IsGoalCell, PLAYER_FOUR, (BOARD_ROWS - 1) * BOARD_COLS + 0
+    test eax, eax
+    jz fourFailed
+    invoke IsGoalCell, PLAYER_FOUR, (BOARD_ROWS - 1) * BOARD_COLS + 1
+    test eax, eax
+    jnz fourFailed
+
+    ; T31：換手
+    mov [esi].GameState.currentPlayer, PLAYER_FOUR
+    invoke AdvanceTurn, esi
+    cmp [esi].GameState.currentPlayer, PLAYER_ONE
+    jne fourFailed
+    invoke InitializeGame, esi, PLAYERS_2P
+    invoke AdvanceTurn, esi
+    cmp [esi].GameState.currentPlayer, PLAYER_ONE
+    jne fourFailed
+    invoke AdvanceTurn, esi
+    cmp [esi].GameState.currentPlayer, PLAYER_TWO
+    jne fourFailed
+    mov eax, 1
+    ret
+fourFailed:
+    xor eax, eax
+    ret
+TestFourPlayerSetup ENDP
+
+; ==================================================
+; Procedure : PlaceFour
+; 功能      : 初始化四人測試棋局並把四位玩家放到指定格
+; 輸入      : pGame（局部棋局）、四個格號
+; 輸出      : 無
+; 修改      : EAX、ECX、EDX、旗標，ESI 由 USES 保存
+; 副作用    : 只寫入 pGame
+; 演算法    : InitializeGame 後覆寫四個 cellId
+; ==================================================
+PlaceFour PROC USES esi, pGame:PTR GameState, c1:DWORD, c2:DWORD, c3:DWORD, c4:DWORD
+    invoke InitializeGame, pGame, PLAYERS_4P
+    mov esi, pGame
+    lea esi, [esi].GameState.players
+    mov eax, c1
+    mov [esi].PlayerState.cellId, eax
+    mov eax, c2
+    mov [esi + SIZEOF PlayerState].PlayerState.cellId, eax
+    mov eax, c3
+    mov [esi + 2 * SIZEOF PlayerState].PlayerState.cellId, eax
+    mov eax, c4
+    mov [esi + 3 * SIZEOF PlayerState].PlayerState.cellId, eax
+    ret
+PlaceFour ENDP
+
+; ==================================================
+; Procedure : TestCrowdJumps
+; 功能      : 多位對手時的跳躍（T32、T33）
+; 輸入      : 無
+; 輸出      : EAX = 1 通過，0 失敗
+; 修改      : EAX、ECX、EDX、旗標，ESI、EDI 由 USES 保存
+; 副作用    : 只使用局部棋局
+; 演算法    : T32 對手後方還有對手 → 不能連跳兩人，改側跳，有人的側邊不能落；
+;             T33 兩個方向的側跳落在同一斜角，清單只能出現一次
+; ==================================================
+TestCrowdJumps PROC USES esi edi
+    LOCAL fixture:GameState
+
+    lea esi, fixture
+    lea edi, [esi].GameState.wallAt
+    invoke PlaceFour, esi, 4 * BOARD_COLS + 4, 3 * BOARD_COLS + 4, 2 * BOARD_COLS + 4, 3 * BOARD_COLS + 5
+    invoke ExpectMoves, esi, PLAYER_ONE, OFFSET t32Moves, LENGTHOF t32Moves
+    test eax, eax
+    jz crowdFailed
+    invoke PlaceFour, esi, 4 * BOARD_COLS + 4, 3 * BOARD_COLS + 4, 2 * BOARD_COLS + 4, 4 * BOARD_COLS + 5
+    invoke WriteWall, edi, 3, 5, WALL_VERTICAL
+    invoke ExpectMoves, esi, PLAYER_ONE, OFFSET t33Moves, LENGTHOF t33Moves
+    ret
+crowdFailed:
+    xor eax, eax
+    ret
+TestCrowdJumps ENDP
+
+; ==================================================
+; Procedure : TestActions
+; 功能      : ApplyAction 的提交、拒絕、換手與判勝（T34–T36）
+; 輸入      : 無
+; 輸出      : EAX = 1 通過，0 失敗
+; 修改      : EAX、ECX、EDX、旗標，ESI、EDI 由 USES 保存
+; 副作用    : 只使用局部棋局
+; 演算法    : 合法移動與放牆會寫入並換手；非法動作棋局不變；
+;             走到目標邊記錄勝者且不換手，之後的動作都拒絕
+; ==================================================
+TestActions PROC USES esi edi
+    LOCAL fixture:GameState, action:GameAction
+
+    lea esi, fixture
+    lea edi, [esi].GameState.players
+    invoke InitializeGame, esi, PLAYERS_2P
+
+    ; T34：P2 先手往上一步，換給 P1
+    mov action.actKind, ACTION_MOVE
+    mov action.actCell, 7 * BOARD_COLS + 4
+    invoke ApplyAction, esi, ADDR action
+    cmp eax, RESULT_OK
+    jne actionsFailed
+    cmp [edi + SIZEOF PlayerState].PlayerState.cellId, 7 * BOARD_COLS + 4
+    jne actionsFailed
+    cmp [esi].GameState.currentPlayer, PLAYER_ONE
+    jne actionsFailed
+
+    ; 非法移動：P1 不能一次走兩格，棋局不變
+    mov action.actCell, 2 * BOARD_COLS + 4
+    invoke ApplyAction, esi, ADDR action
+    cmp eax, ERR_ILLEGAL_MOVE
+    jne actionsFailed
+    cmp [edi].PlayerState.cellId, P1_START_CELL
+    jne actionsFailed
+    cmp [esi].GameState.currentPlayer, PLAYER_ONE
+    jne actionsFailed
+
+    ; 不認得的動作種類
+    mov action.actKind, ACTION_NONE
+    invoke ApplyAction, esi, ADDR action
+    cmp eax, ERR_BAD_ACTION
+    jne actionsFailed
+
+    ; T35：P1 放 H(3,3)，寫牆、記錄牆主、扣牆、換手
+    mov action.actKind, ACTION_WALL
+    mov action.actRow, 3
+    mov action.actCol, 3
+    mov action.actWall, WALL_HORIZONTAL
+    invoke ApplyAction, esi, ADDR action
+    cmp eax, RESULT_OK
+    jne actionsFailed
+    cmp [esi + 3 * WALL_COLS + 3].GameState.wallAt, WALL_HORIZONTAL
+    jne actionsFailed
+    cmp [esi + 3 * WALL_COLS + 3].GameState.wallOwner, PLAYER_ONE
+    jne actionsFailed
+    cmp [edi].PlayerState.remainingWalls, WALLS_2P - 1
+    jne actionsFailed
+    cmp [esi].GameState.currentPlayer, PLAYER_TWO
+    jne actionsFailed
+
+    ; T36：P1 (7,4) 走到 (8,4) 獲勝，不換手；之後的動作都拒絕
+    invoke PlaceFixture, esi, 7 * BOARD_COLS + 4, 0
+    mov [esi].GameState.currentPlayer, PLAYER_ONE
+    mov action.actKind, ACTION_MOVE
+    mov action.actCell, 8 * BOARD_COLS + 4
+    invoke ApplyAction, esi, ADDR action
+    cmp eax, RESULT_OK
+    jne actionsFailed
+    cmp [esi].GameState.winner, PLAYER_ONE
+    jne actionsFailed
+    cmp [esi].GameState.currentPlayer, PLAYER_ONE
+    jne actionsFailed
+    mov action.actCell, 7 * BOARD_COLS + 4
+    invoke ApplyAction, esi, ADDR action
+    cmp eax, ERR_GAME_OVER
+    jne actionsFailed
+    mov eax, 1
+    ret
+actionsFailed:
+    xor eax, eax
+    ret
+TestActions ENDP
 
 ; ==================================================
 ; Procedure : ReportBoardTest
@@ -750,7 +974,7 @@ ReportBoardTest ENDP
 
 ; ==================================================
 ; Procedure : RunBoardTests
-; 功能      : 執行 Board 與 Rules 的九組自我測試
+; 功能      : 執行 Board、Rules 與 GameManager 的十二組自我測試
 ; 輸入      : 無
 ; 輸出      : 無
 ; 修改      : EAX、ECX、EDX、旗標
@@ -778,6 +1002,13 @@ RunBoardTests PROC
     invoke ReportBoardTest, OFFSET jumpText, eax
     call TestWalls
     invoke ReportBoardTest, OFFSET wallText, eax
+    call Crlf
+    call TestFourPlayerSetup
+    invoke ReportBoardTest, OFFSET fourText, eax
+    call TestCrowdJumps
+    invoke ReportBoardTest, OFFSET crowdText, eax
+    call TestActions
+    invoke ReportBoardTest, OFFSET actionText, eax
     call Crlf
     ret
 RunBoardTests ENDP

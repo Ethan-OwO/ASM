@@ -13,9 +13,12 @@
   [PASS] Reset  [PASS] Cells  [PASS] Edges
   [PASS] Goal rows  [PASS] Wall spans  [PASS] Owners
   [PASS] Moves  [PASS] Jumps  [PASS] Walls
+  [PASS] 4P setup  [PASS] Crowd jumps  [PASS] Actions
 ```
 
-Moves、Jumps、Walls 自動跑下表的 T05–T08、T10–T12、T16（移動部分）、T24。T14、T15 要等 `HasPathToGoal` 實作後補進 `TestWalls`。
+按任意鍵後進入主選單：`1` 開本機雙人、`Q` 離開。輸入層還是暫代版本，進棋盤後按任意鍵就回選單。
+
+Moves、Jumps、Walls 自動跑下表的 T05–T08、T10–T12、T16（移動部分）、T24；4P setup、Crowd jumps、Actions 跑 T30–T36。T14、T15 要等 `HasPathToGoal` 實作後補進 `TestWalls`。
 
 失敗時在 `tests/board_tests.inc` 對應的 `xxxFailed` 標籤設中斷點，用 WinDbg 查暫存器。
 
@@ -35,6 +38,13 @@ Moves、Jumps、Walls 自動跑下表的 T05–T08、T10–T12、T16（移動部
 | T16 | T14 局面、P2 在 (7,0) | BFS 可穿過 P2；實際移動只能直跳到 (8,0) |
 | T21 | P1 在 (7,c) 走到 (8,c)，c = 0–8 | 每一欄都判勝 |
 | T12 | 庫存 0 時放牆 | 拒絕，不下溢 |
+| T30 | 四人局，P3 在 col 8、P4 在 col 0 | 判為抵達目標；相鄰欄不算 |
+| T31 | 四人局 currentPlayer = 3 換手；雙人局 1 → 0 → 1 | 回到 0；雙人交替不變 |
+| T32 | 四人：P1 (4,4)、P2 (3,4)、P3 (2,4)、P4 (3,5) | 不能連跳兩人；側跳 (3,5) 有人，只剩 (3,3)，加上 (4,3)、(4,5)、(5,4) |
+| T33 | 四人：P1 (4,4)、P2 (3,4)、P3 (2,4)、P4 (4,5)，V(3,5) | 兩方向側跳都到 (3,5)，清單只出現一次，共 5 個 |
+| T34 | 開局 P2 走 (7,4)；接著 P1 選 (2,4) | 第一步提交並換手；第二步拒絕，棋局不變 |
+| T35 | P1 放 H(3,3) | 寫牆、牆主 0、P1 剩 9 道、換手 |
+| T36 | P1 (7,4) 走到 (8,4) | 記錄勝者、不換手；之後的動作回 `ERR_GAME_OVER` |
 
 ## 結果紀錄
 
