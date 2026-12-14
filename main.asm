@@ -1,6 +1,6 @@
 INCLUDE Irvine32.inc
 main EQU start@0
-INCLUDE config.inc
+INCLUDE src\config.inc
 
 .data
     gameData GameState <>
@@ -25,11 +25,20 @@ ENDIF
     call WaitMsg
 main ENDP
 
-INCLUDE model.inc
-INCLUDE game.inc
-INCLUDE console.inc
+; 依相依順序引入：被呼叫的模組放在前面。各模組之間不互相 INCLUDE。
+; Board、Player：棋盤資料與純查詢
+INCLUDE src\core\board.inc
+INCLUDE src\core\player.inc
+; Pathfinding、Rules：BFS 與動作驗證（後續階段）
+INCLUDE src\rules\path.inc
+INCLUDE src\rules\rules.inc
+; GameManager：唯一能提交正式棋局變更的模組
+INCLUDE src\game\game.inc
+; Input、Renderer：鍵盤與 Console 畫面
+INCLUDE src\ui\input.inc
+INCLUDE src\ui\render.inc
 IF RUN_BOARD_TESTS
-    INCLUDE board_tests.inc
+    INCLUDE tests\board_tests.inc
 ENDIF
 
 END main
