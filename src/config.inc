@@ -16,8 +16,8 @@ PLAYERS_2P          EQU 2
 PLAYERS_4P          EQU 4
 PLAYER_ONE          EQU 0       ; red, starts at the top
 PLAYER_TWO          EQU 1       ; blue, starts at the bottom
-PLAYER_THREE        EQU 2       ; 4P: starts on the left
-PLAYER_FOUR         EQU 3       ; 4P: starts on the right
+PLAYER_THREE        EQU 2       ; yellow, starts on the left
+PLAYER_FOUR         EQU 3       ; purple, starts on the right
 FIRST_PLAYER        EQU PLAYER_TWO
 WALLS_2P            EQU 10      ; 2P: 10 walls each
 WALLS_4P            EQU 5       ; 4P: 5 walls each, still 20 in total
@@ -134,7 +134,7 @@ SOURCE_REMOTE       EQU 1       ; network (not implemented yet)
 ; Main menu choices; also the mode parameter of RunMatch
 MODE_QUIT           EQU 0
 MODE_LOCAL_2P       EQU 1
-MODE_LOCAL_4P       EQU 2       ; not available yet
+MODE_LOCAL_4P       EQU 2
 MODE_ONLINE         EQU 3       ; not available yet
 
 ; UI selection mode, commands, and cursor selection (shared by Input, Renderer, Menu)
@@ -174,7 +174,7 @@ ORIGIN_Y            EQU 3
 PANEL_GAP           EQU 4
 PANEL_W             EQU 32
 PANEL_H             EQU 17
-FOOTER_W            EQU 56      ; fits three test results per line
+FOOTER_W            EQU 56      ; width of a footer message
 FOOTER_H            EQU 5
 BOARD_W             EQU BOARD_COLS * (TILE_W + GAP_W) - GAP_W
 BOARD_H             EQU BOARD_ROWS * (TILE_H + GAP_H) - GAP_H
@@ -189,10 +189,15 @@ COLOR_MUTED         EQU gray
 COLOR_TITLE         EQU lightCyan
 COLOR_P1            EQU lightRed
 COLOR_P2            EQU lightBlue
+COLOR_P3            EQU yellow
+COLOR_P4            EQU lightMagenta
 COLOR_TILE          EQU black + (gray * 16)
 COLOR_TOP           EQU white + (red * 16)
 COLOR_BOTTOM        EQU white + (blue * 16)
+COLOR_LEFT          EQU black + (yellow * 16)
+COLOR_RIGHT         EQU white + (magenta * 16)
 COLOR_VALID         EQU lightGreen
+COLOR_VALID_CURSOR  EQU black + (COLOR_VALID * 16)
 COLOR_INVALID       EQU lightRed
 
 ; Forward declarations for cross-module calls in dependency order.

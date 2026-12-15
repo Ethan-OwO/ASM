@@ -34,15 +34,20 @@ sourceUnavailable:
 GetNextAction ENDP
 
 ; RunMatch - play one game until someone wins or the player quits
-; in:  mode (MODE_LOCAL_2P; other modes return at once for now)
+; in:  mode (MODE_LOCAL_2P or MODE_LOCAL_4P)
 ; out: EAX = MODE_QUIT to exit the application, or nonzero to return to main menu
 ; clobbers: eax, ecx, edx, flags
 RunMatch PROC, mode:DWORD
-    LOCAL action:GameAction, lastError:DWORD
+    LOCAL action:GameAction, lastError:DWORD, seatCount:DWORD
     ; illegal actions leave the game unchanged; the same player is simply asked again
 
+    mov seatCount, PLAYERS_2P
     cmp mode, MODE_LOCAL_2P
+    je localSeats
+    cmp mode, MODE_LOCAL_4P
     jne backToMenu
+    mov seatCount, PLAYERS_4P
+localSeats:
     mov ecx, MAX_PLAYERS
 setSource:
     mov playerSource[ecx*TYPE DWORD - TYPE DWORD], SOURCE_LOCAL
@@ -50,7 +55,7 @@ setSource:
 
 startNewGame:
     mov lastError, RESULT_OK
-    invoke InitializeGame, ADDR gameData, PLAYERS_2P
+    invoke InitializeGame, ADDR gameData, seatCount
 
 matchLoop:
     invoke DrawBoard, ADDR gameData

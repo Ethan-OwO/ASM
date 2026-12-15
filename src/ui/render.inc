@@ -6,22 +6,39 @@
     footerY         DWORD 0
     layoutReady     DWORD 0
     boardTitle      BYTE "CROSSGRID",0
-    previewTitle    BYTE "LOCAL 2P MATCH",0
-    playerOneTag    BYTE "P1",0
-    playerTwoTag    BYTE "P2",0
-    redTitle        BYTE "P1   RED    /  GOAL ROW ",0
-    blueTitle       BYTE "P2   BLUE   /  GOAL ROW ",0
-    redTurn         BYTE "TURN   >  P1  RED ",0
-    blueTurn        BYTE "TURN   >  P2  BLUE",0
-    redWinner       BYTE "WINNER >  P1  RED ",0
-    blueWinner      BYTE "WINNER >  P2  BLUE",0
-    stockLabel      BYTE "     Walls  ",0
-    stockPad        BYTE "  ",0
+    local2Title     BYTE "LOCAL 2P MATCH",0
+    local4Title     BYTE "LOCAL 4P MATCH",0
+    turnLabel       BYTE "TURN   >  ",0
+    winnerLabel     BYTE "WINNER >  ",0
+    stockHeader     BYTE "PLAYER      GOAL       WALLS",0
+    tagP1           BYTE "P1",0
+    tagP2           BYTE "P2",0
+    tagP3           BYTE "P3",0
+    tagP4           BYTE "P4",0
+    nameP1          BYTE "P1  RED     ",0
+    nameP2          BYTE "P2  BLUE    ",0
+    nameP3          BYTE "P3  YELLOW  ",0
+    nameP4          BYTE "P4  PURPLE  ",0
+    goalUp          BYTE "Up         ",0
+    goalRight       BYTE "Right      ",0
+    goalDown        BYTE "Down       ",0
+    goalLeft        BYTE "Left       ",0
+
+    ; Indexed by seat, except goalTextBySide which uses DIR_*.
+    playerInk       DWORD COLOR_P1, COLOR_P2, COLOR_P3, COLOR_P4
+    pawnInk         DWORD COLOR_TOP, COLOR_BOTTOM, COLOR_LEFT, COLOR_RIGHT
+    pawnTags        DWORD OFFSET tagP1, OFFSET tagP2, OFFSET tagP3, OFFSET tagP4
+    playerNames     DWORD OFFSET nameP1, OFFSET nameP2, OFFSET nameP3, OFFSET nameP4
+    goalTextBySide  DWORD OFFSET goalUp, OFFSET goalRight, OFFSET goalDown, OFFSET goalLeft
+
     moveHintFull    BYTE "[  ]",0
     moveHintSmall   BYTE "[]",0
     cursorLeftTag   BYTE ">",0
     cursorRightTag  BYTE "<",0
     cursorSmallTag  BYTE "><",0
+    conflictRow     BYTE "!!",0
+    conflictH       BYTE "H!",0
+    conflictV       BYTE "V!",0
     fixedLabel      BYTE ".    Anchor    == ||  Fixed",0
     validLabel      BYTE "[ ]  Move      -- : Valid wall",0
     invalidLabel    BYTE "!!   Invalid wall preview",0
@@ -204,22 +221,10 @@ nextColumnLabel:
 DrawColumnLabels ENDP
 
 ; DrawBoardRow - draw one row: label, tiles, and inner corner dots
-; in:  gridRow (valid row)
+; in:  gridRow (valid row), playerCount
 ; out: none
 ; clobbers: eax, ecx, edx, flags
-DrawBoardRow PROC USES ebx esi edi, gridRow:DWORD
-    LOCAL tileInk:DWORD
-    ; start rows get their side colour; no dots on the right and bottom edges
-
-    mov tileInk, COLOR_TILE
-    cmp gridRow, P1_START_ROW
-    jne checkBottomRow
-    mov tileInk, COLOR_TOP
-checkBottomRow:
-    cmp gridRow, P2_START_ROW
-    jne drawRowLabel
-    mov tileInk, COLOR_BOTTOM
-drawRowLabel:
+DrawBoardRow PROC USES ebx esi edi, gridRow:DWORD, playerCount:DWORD
     invoke GridToScreen, gridRow, 0
     mov ecx, tileHeight
     shr ecx, 1
@@ -235,7 +240,26 @@ drawNextCell:
     invoke GridToScreen, gridRow, esi
     mov ebx, eax
     mov edi, edx
-    invoke PaintBlock, ebx, edi, tileWidth, tileHeight, tileInk, ' '
+    ; Top and bottom take priority at the four corners.
+    mov ecx, COLOR_TOP
+    cmp gridRow, P1_START_ROW
+    je paintTile
+    mov ecx, COLOR_BOTTOM
+    cmp gridRow, P2_START_ROW
+    je paintTile
+    mov ecx, COLOR_TILE
+    cmp playerCount, PLAYERS_4P
+    jne paintTile
+    test esi, esi
+    jnz checkRightEdge
+    mov ecx, COLOR_LEFT
+    jmp paintTile
+checkRightEdge:
+    cmp esi, BOARD_COLS - 1
+    jne paintTile
+    mov ecx, COLOR_RIGHT
+paintTile:
+    invoke PaintBlock, ebx, edi, tileWidth, tileHeight, ecx, ' '
     cmp gridRow, WALL_ROWS
     jae advanceColumn
     cmp esi, WALL_COLS
@@ -276,12 +300,7 @@ drawPawn:
     mov ecx, tileHeight
     shr ecx, 1
     add edx, ecx
-    cmp esi, PLAYER_ONE
-    jne drawBluePawn
-    invoke PrintAt, eax, edx, COLOR_TOP, ADDR playerOneTag
-    jmp nextPawn
-drawBluePawn:
-    invoke PrintAt, eax, edx, COLOR_BOTTOM, ADDR playerTwoTag
+    invoke PrintAt, eax, edx, pawnInk[esi*TYPE DWORD], pawnTags[esi*TYPE DWORD]
 nextPawn:
     add edi, SIZEOF PlayerState
     inc esi
@@ -307,13 +326,10 @@ drawAnchor:
     je nextWall
     mov wallInk, COLOR_TEXT
     movzx eax, [edi+esi].GameState.wallOwner
-    cmp eax, PLAYER_ONE
-    jne checkBlueWall
-    mov wallInk, COLOR_P1
-checkBlueWall:
-    cmp eax, PLAYER_TWO
-    jne locateWall
-    mov wallInk, COLOR_P2
+    cmp eax, [edi].GameState.playerCount
+    jae locateWall
+    mov eax, playerInk[eax*TYPE DWORD]
+    mov wallInk, eax
 locateWall:
     mov eax, esi
     xor edx, edx
@@ -366,8 +382,8 @@ drawHintLoop:
     mov ecx, tileHeight
     shr ecx, 1
     add edx, ecx
-    cmp tileWidth, 4
-    jb drawSmallHint
+    cmp tileWidth, SMALL_TILE_W
+    je drawSmallHint
     inc eax
     invoke PrintAt, eax, edx, COLOR_VALID, ADDR moveHintFull
     jmp nextHint
@@ -404,8 +420,8 @@ DrawMoveCursor PROC USES ebx esi edi, pGame:PTR GameState, pSel:PTR SelectionSta
     add edx, ecx
     mov ebx, eax
     mov edi, edx
-    cmp tileWidth, 4
-    jb drawSmallCursor
+    cmp tileWidth, SMALL_TILE_W
+    je drawSmallCursor
     invoke PrintAt, ebx, edi, COLOR_TITLE, ADDR cursorLeftTag
     mov eax, ebx
     add eax, tileWidth
@@ -413,10 +429,22 @@ DrawMoveCursor PROC USES ebx esi edi, pGame:PTR GameState, pSel:PTR SelectionSta
     invoke PrintAt, eax, edi, COLOR_TITLE, ADDR cursorRightTag
     ret
 drawSmallCursor:
+    ; Both characters are in use on a pawn or legal move. Highlight the same tag.
     invoke CellToIndex, [esi].SelectionState.selRow, [esi].SelectionState.selCol
-    invoke GetPlayerAt, pGame, eax
+    mov esi, eax
+    invoke GetPlayerAt, pGame, esi
     cmp eax, NO_PLAYER
-    jne cursorDone
+    je checkCursorHint
+    invoke PrintAt, ebx, edi, playerInk[eax*TYPE DWORD], pawnTags[eax*TYPE DWORD]
+    ret
+checkCursorHint:
+    mov edx, pGame
+    invoke ValidateMove, edx, [edx].GameState.currentPlayer, esi
+    cmp eax, RESULT_OK
+    jne emptyCursor
+    invoke PrintAt, ebx, edi, COLOR_VALID_CURSOR, ADDR moveHintSmall
+    ret
+emptyCursor:
     invoke PrintAt, ebx, edi, COLOR_TITLE, ADDR cursorSmallTag
 cursorDone:
     ret
@@ -427,7 +455,7 @@ DrawMoveCursor ENDP
 ; out: none
 ; clobbers: eax, ecx, edx, flags
 DrawWallPreview PROC USES ebx esi edi, pGame:PTR GameState, pSel:PTR SelectionState
-    LOCAL previewInk:DWORD, previewGlyph:DWORD
+    LOCAL previewInk:DWORD, previewGlyph:DWORD, previewResult:DWORD
 
     mov esi, pSel
     test esi, esi
@@ -447,6 +475,7 @@ DrawWallPreview PROC USES ebx esi edi, pGame:PTR GameState, pSel:PTR SelectionSt
     mov ecx, [esi].SelectionState.selCol
     mov edx, [esi].SelectionState.selWall
     invoke ValidateWall, edi, eax, ebx, ecx, edx
+    mov previewResult, eax
     cmp eax, RESULT_OK
     jne invalidPreview
     mov previewInk, COLOR_VALID
@@ -468,7 +497,7 @@ drawPreviewSpan:
     mov ecx, tileWidth
     lea ecx, [ecx*2 + GAP_W]
     invoke PaintBlock, eax, edx, ecx, GAP_H, previewInk, previewGlyph
-    ret
+    jmp checkConflict
 previewVertical:
     cmp [esi].SelectionState.selWall, WALL_VERTICAL
     jne previewDone
@@ -476,11 +505,27 @@ previewVertical:
     mov ecx, tileHeight
     lea ecx, [ecx*2 + GAP_H]
     invoke PaintBlock, eax, edx, GAP_W, ecx, previewInk, previewGlyph
+checkConflict:
+    cmp previewResult, RESULT_OK
+    je previewDone
+    ; Mark the anchor in the margins even when a fixed wall hides the preview.
+    invoke DrawWalls, edi
+    invoke GridToScreen, ebx, [esi].SelectionState.selCol
+    mov ebx, eax
+    add ebx, tileWidth
+    add edx, tileHeight
+    invoke PrintAt, ORIGIN_X - 3, edx, COLOR_INVALID, ADDR conflictRow
+    mov ecx, OFFSET conflictH
+    cmp [esi].SelectionState.selWall, WALL_HORIZONTAL
+    je markColumn
+    mov ecx, OFFSET conflictV
+markColumn:
+    invoke PrintAt, ebx, ORIGIN_Y - 1, COLOR_INVALID, ecx
 previewDone:
     ret
 DrawWallPreview ENDP
 
-; DrawSelection - draw hints, move cursor or wall preview for the current selection
+; DrawSelection - overlay the move cursor or wall preview on the board and its hints
 ; in:  pGame (read only), pSel (SelectionState; may be NULL)
 ; out: none
 ; clobbers: eax, ecx, edx, flags
@@ -498,7 +543,6 @@ DrawSelection PROC USES edi, pGame:PTR GameState, pSel:PTR SelectionState
     mov eax, pSel
     cmp [eax].SelectionState.selMode, SEL_WALL
     je showWallPreview
-    invoke DrawMoveHints, pGame
     invoke DrawMoveCursor, pGame, pSel
     jmp finishSelection
 showWallPreview:
@@ -511,49 +555,54 @@ selectionDone:
     ret
 DrawSelection ENDP
 
+; DrawPlayerBanner - print the active player or winner in their colour
+; in:  screenX, screenY, playerId (active seat), pLabel
+; out: none
+; clobbers: eax, ecx, edx, flags
+DrawPlayerBanner PROC USES esi, screenX:DWORD, screenY:DWORD, playerId:DWORD, pLabel:PTR BYTE
+    mov esi, playerId
+    invoke PrintAt, screenX, screenY, playerInk[esi*TYPE DWORD], pLabel
+    mov edx, playerNames[esi*TYPE DWORD]
+    call WriteString
+    ret
+DrawPlayerBanner ENDP
+
 ; DrawStatus - side panel: turn/winner, goals, wall stock, legend, controls
 ; in:  pGame (read only)
 ; out: none
 ; clobbers: eax, ecx, edx, flags
-DrawStatus PROC USES esi edi, pGame:PTR GameState
+DrawStatus PROC USES ebx esi edi, pGame:PTR GameState
     mov esi, pGame
-    lea edi, [esi].GameState.players
-    invoke PrintAt, panelX, 0, COLOR_TITLE, ADDR previewTitle
+    mov edx, OFFSET local2Title
+    cmp [esi].GameState.playerCount, PLAYERS_4P
+    jne showTitle
+    mov edx, OFFSET local4Title
+showTitle:
+    invoke PrintAt, panelX, 0, COLOR_TITLE, edx
     mov eax, [esi].GameState.winner
+    mov edx, OFFSET winnerLabel
     cmp eax, NO_PLAYER
-    je showActiveTurn
-    cmp eax, PLAYER_ONE
-    jne showBlueWinner
-    invoke PrintAt, panelX, ORIGIN_Y, COLOR_P1, ADDR redWinner
-    jmp showStocks
-showBlueWinner:
-    invoke PrintAt, panelX, ORIGIN_Y, COLOR_P2, ADDR blueWinner
-    jmp showStocks
-showActiveTurn:
-    cmp [esi].GameState.currentPlayer, PLAYER_ONE
-    jne showBlueTurn
-    invoke PrintAt, panelX, ORIGIN_Y, COLOR_P1, ADDR redTurn
-    jmp showStocks
-showBlueTurn:
-    invoke PrintAt, panelX, ORIGIN_Y, COLOR_P2, ADDR blueTurn
-showStocks:
-    invoke PrintAt, panelX, ORIGIN_Y + 3, COLOR_P1, ADDR redTitle
-    mov eax, P1_GOAL_ROW
-    call WriteDec
-    invoke PrintAt, panelX, ORIGIN_Y + 4, COLOR_TEXT, ADDR stockLabel
+    jne showBanner
+    mov eax, [esi].GameState.currentPlayer
+    mov edx, OFFSET turnLabel
+showBanner:
+    invoke DrawPlayerBanner, panelX, ORIGIN_Y, eax, edx
+    invoke PrintAt, panelX, ORIGIN_Y + 2, COLOR_TEXT, ADDR stockHeader
+    lea edi, [esi].GameState.players
+    xor ebx, ebx
+showStock:
+    lea eax, [ebx + ORIGIN_Y + 3]
+    invoke PrintAt, panelX, eax, playerInk[ebx*TYPE DWORD], playerNames[ebx*TYPE DWORD]
+    mov ecx, goalSideTable[ebx*TYPE DWORD]
+    mov edx, goalTextBySide[ecx*TYPE DWORD]
+    call WriteString
     mov eax, [edi].PlayerState.remainingWalls
     call WriteDec
-    mov edx, OFFSET stockPad
-    call WriteString
     add edi, SIZEOF PlayerState
-    invoke PrintAt, panelX, ORIGIN_Y + 6, COLOR_P2, ADDR blueTitle
-    mov eax, P2_GOAL_ROW
-    call WriteDec
-    invoke PrintAt, panelX, ORIGIN_Y + 7, COLOR_TEXT, ADDR stockLabel
-    mov eax, [edi].PlayerState.remainingWalls
-    call WriteDec
-    mov edx, OFFSET stockPad
-    call WriteString
+    inc ebx
+    cmp ebx, [esi].GameState.playerCount
+    jb showStock
+
     invoke PrintAt, panelX, ORIGIN_Y + 9, COLOR_TEXT, ADDR fixedLabel
     invoke PrintAt, panelX, ORIGIN_Y + 10, COLOR_VALID, ADDR validLabel
     invoke PrintAt, panelX, ORIGIN_Y + 11, COLOR_INVALID, ADDR invalidLabel
@@ -587,7 +636,8 @@ viewReady:
     call DrawColumnLabels
     xor esi, esi
 drawNextRow:
-    invoke DrawBoardRow, esi
+    mov edx, pGame
+    invoke DrawBoardRow, esi, [edx].GameState.playerCount
     inc esi
     cmp esi, BOARD_ROWS
     jb drawNextRow

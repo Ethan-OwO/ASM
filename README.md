@@ -2,9 +2,8 @@
 
 用 32 位元 x86 組合語言寫的 Quoridor 類棋盤遊戲，在 Windows 主控台執行。
 
-- 9 × 9 棋盤，每回合**移動一格**或**放一道牆**，先走到對面底線的人獲勝。
-- 牆不能把任何一方的路完全封死（放牆時用 BFS 檢查）。
-- 目前開放本機雙人；四人模式與連線模式已預留接口，選單上標示 `(not yet)`。
+- 本機雙人或四人共用 9 × 9 棋盤，每回合**移動一次**或**放一道牆**，先抵達自己目標邊任一格的人獲勝。
+- 放牆時用 BFS 確認每位玩家仍有路可走。
 
 技術：MASM 6.11（ML + LINK）、[Irvine32](http://asmirvine.com/) 函式庫。
 
@@ -21,17 +20,18 @@ main.exe
 
 - `make.bat` 必須在 repo **根目錄**執行，因為 `main.asm` 以根目錄為基準 `INCLUDE src\...`。
 - 主控台視窗至少 74 × 25，完整版面需要 110 × 43。
-- 預設會先跑自測（見下方「測試」），按任意鍵後進入主選單：`1` 本機雙人、`Q` 離開。
+- 預設先跑自測，按任意鍵進主選單。`1` 本機雙人、`2` 本機四人、`3` 連線尚未開放、`Q` 離開。
 
 ## 遊戲規則
 
 | 項目 | 內容 |
 |---|---|
 | 棋盤 | 9 × 9，座標 (row, col)，左上為 (0,0) |
-| 起點 / 目標 | P1 紅方 (0,4) → row 8；P2 藍方 (8,4) → row 0 |
-| 先手 | P2 |
-| 牆 | 每人 10 道，長 2 格，水平垂直共用庫存，放下後不可移動 |
-| 跳躍 | 對手相鄰時可直跳到對手後方；後方被牆或邊界擋住時改為側跳 |
+| 兩種模式 | P1 紅 (0,4) 往下到 row 8，P2 藍 (8,4) 往上到 row 0 |
+| 四人局另有 | P3 黃 (4,0) 往右到 col 8，P4 紫 (4,8) 往左到 col 0 |
+| 順序 | P2 先手。雙人交替，四人依 P2 → P3 → P4 → P1 循環 |
+| 牆 | 雙人每人 10 道，四人每人 5 道。每道長 2 格，水平垂直共用庫存，放下後不可移動 |
+| 跳躍 | 相鄰且中間無牆時可直跳過一人。若對手後方是牆、邊界或另一人，改查兩側可通行的空格 |
 
 完整規則（跳躍細節、放牆的重疊 / 交叉判定）見 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 第 1 節。
 
@@ -41,7 +41,7 @@ main.exe
 |---|---|
 | 移動 | WASD / 方向鍵選格、Enter 確認、F 進入放牆、Esc 暫停 |
 | 放牆 | WASD / 方向鍵移動錨點、R 旋轉、Enter 確認、Esc 取消 |
-| 暫停 / 結束 | N 新局、M 主選單、Q 離開（暫停時另支援 Esc 繼續） |
+| 暫停 / 結束 | N 同模式新局、M 回主選單重選模式、Q 離開（暫停時另支援 Esc 繼續） |
 
 ## 專案結構
 
@@ -69,18 +69,19 @@ docs/                 架構規格與測試案例
 | 4 | 放牆幾何、BFS、提交 | 幾何、BFS 與提交已寫 |
 | 5 | 鍵盤操作、預覽、提示與錯誤回饋 | 已寫 |
 | 6 | 選單、暫停、重開、結束畫面 | 已寫 |
+| 4P | 本機四人對戰與模式切換 | 已寫 |
 
 最新改動與完整驗收流程請見下方「測試」。
 
 ## 測試
 
-`src/config.inc` 中 `RUN_BOARD_TESTS EQU 1`（預設）時，`main.exe` 啟動會先印出十三組自測結果。BFS 包含雙人和四人路徑檢查。
+`src/config.inc` 中 `RUN_BOARD_TESTS EQU 1`（預設）時，`main.exe` 啟動會先印出 16 組自測結果。全部通過時的預期輸出如下。
 
 ```text
-  [PASS] Reset  [PASS] Cells  [PASS] Edges
-  [PASS] Goal rows  [PASS] Wall spans  [PASS] Owners
+  [PASS] Reset  [PASS] Cells  [PASS] Edges  [PASS] Restart
+  [PASS] Goal rows  [PASS] Wall spans  [PASS] Owners  [PASS] 4P wins
   [PASS] Moves  [PASS] Jumps  [PASS] Walls  [PASS] BFS
-  [PASS] 4P setup  [PASS] Crowd jumps  [PASS] Actions
+  [PASS] 4P setup  [PASS] Crowd jumps  [PASS] Actions  [PASS] 4P walls
 ```
 
 測試結果只認 Windows 實機。規則驗收案例與紀錄表見 [docs/TESTING.md](docs/TESTING.md)。

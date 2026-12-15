@@ -1,6 +1,6 @@
 # CROSSGRID
 
-本機 Quoridor 類遊戲（目前開放雙人，已預留四人與連線接口），Windows Console，32 位元 MASM（ML 6.11）+ Irvine32。規格見 `docs/ARCHITECTURE.md`。
+本機雙人與四人 Quoridor 類遊戲，保留連線接口。Windows Console，32 位元 MASM（ML 6.11）+ Irvine32。規格見 `docs/ARCHITECTURE.md`。
 
 ## 建置與執行
 
@@ -57,7 +57,7 @@ tests/board_tests.inc 自測入口（RUN_BOARD_TESTS）
 
 ## 測試
 
-- `src/config.inc` 設 `RUN_BOARD_TESTS EQU 1`，`main.exe` 啟動後會印出十三組 `[PASS]/[FAIL]`，按任意鍵後進主選單。
+- `src/config.inc` 設 `RUN_BOARD_TESTS EQU 1`，`main.exe` 啟動後會印出 16 組 `[PASS]/[FAIL]`，按任意鍵後進主選單。
 - 規則案例與結果紀錄在 `docs/TESTING.md`，新增規則時順便補案例。
 
 ## Git

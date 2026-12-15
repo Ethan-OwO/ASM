@@ -1,20 +1,20 @@
 # CROSSGRID 架構與規格
 
-本機雙人 Quoridor 類遊戲。Windows Console、32 位元 MASM + Irvine32。
-程式已為四人版與連線版預留接口（第 7 節），目前只開放本機雙人。
+本機雙人與四人 Quoridor 類遊戲。Windows Console、32 位元 MASM + Irvine32。連線接口見第 7 節。
 
 ## 1. 遊戲規則
 
 - 9 × 9 棋盤，左上 (0,0)，(row, col)。每回合**移動一次或放一道牆**。
 - P1 紅方從 (0,4) 出發，目標 row 8 任一格。P2 藍方從 (8,4) 出發，目標 row 0 任一格。**P2 先手。**
-- 每人 10 道牆，水平與垂直共用庫存。牆長 2 格，放在格子之間的間隙，放下後不可移動。
+- 四人局加入 P3 黃方 (4,0) 往右到 col 8、P4 紫方 (4,8) 往左到 col 0。順序為 P2 → P3 → P4 → P1 → P2。
+- 雙人每人 10 道牆，四人每人 5 道，水平與垂直共用庫存。牆長 2 格，放在格子之間的間隙，放下後不可移動。
 - 移動後先判勝，再換手。勝利時不換手。
 
 ### 移動與跳躍
 
 1. 往上下左右走一格：界內、沒牆、沒有對手。可以後退。
 2. **直跳**：對手在相鄰格、兩人之間沒牆，且對手後方能通行，就跳到對手後方。
-3. **側跳**：只有當對手後方是牆或棋盤邊界時，才可從對手位置往與前進方向垂直的兩側走一格（各自檢查牆與邊界）。其他情況不能斜走。
+3. **側跳**：對手後方有牆、棋盤邊界或另一枚棋子時，才可從對手位置往與前進方向垂直的兩側走一格。分別檢查牆、邊界與佔位。
 4. 不可隔牆跳；不可停在任何棋子上。
 5. 多位對手（四人版）：對手後方還有棋子時視同被擋，不能一次跳兩人，改為側跳；側跳落點有棋子也不行。兩個方向的側跳可能落在同一斜角格，清單會去重。
 6. 每個方向最多 2 個落點，`MAX_MOVES = 8`。雙人局實際最多 5 個。
@@ -141,7 +141,7 @@ flowchart TD
     J -->|否| D
 ```
 
-- 出列時使用 `IsGoalCell`。起點已在目標列時，第一次出列就成功。P1、P2 分別以 row 8、row 0 為目標，P3、P4 分別以 col 8、col 0 為目標。目標邊上的任一格都算成功。
+- 出列時使用 `IsGoalCell`。起點已在目標邊時，第一次出列就成功。P1、P2 分別以 row 8、row 0 為目標，P3、P4 分別以 col 8、col 0 為目標。目標邊上的任一格都算成功。
 - `GetOpenNeighbor` 經由 `IndexToCell`、`CellToIndex` 和 `IsWallBetween` 檢查四方向。以無號比較排除 `NO_CELL`，再以格號存取 `visited`。
 - 只有 `[head, tail)` 中的項目待處理。每次呼叫重設兩個索引和整張 `visited`，不讀先前的佇列內容。**入列就標記**，即使多條路通往同一格，該格也只會入列一次。
 - `0 ≤ head ≤ tail ≤ CELL_COUNT`。入列前檢查容量，當 `tail = 81` 時，最後寫入位置是 `cellQueue[80]`。每格最多入列一次，因此正常搜尋不會在佇列已滿時發現新格子。寫入前的容量檢查只防止越界，觸發時回傳 0，呼叫端會拒絕候選牆。
@@ -191,7 +191,15 @@ flowchart TD
 | `DrawActionMessage` | `errCode` | 無（在 footer 印出拒絕原因） |
 | `RunMatch` | `mode` | `EAX = MODE_QUIT` 結束程式，或非零回主選單 |
 
-`RunMatch` 迴圈：畫面（含錯誤訊息）→ `GetNextAction` → 處理 `ACTION_NEW_GAME` / `ACTION_QUIT` / `ACTION_EXIT_APP` → `ApplyAction` → 判勝後進入 `ShowGameOverMenu`。動作一律套在 `currentPlayer` 身上，非法動作棋局不變、顯示錯誤並重問同一人。
+`ShowMainMenu` 接受 `1`、`2`、`Q` 或 `Esc`，忽略未開放的 `3`。`RunMatch` 將 `MODE_LOCAL_2P`、`MODE_LOCAL_4P` 對應到 `PLAYERS_2P`、`PLAYERS_4P`。暫停和結算的 `N` 都沿用這次選擇，呼叫 `InitializeGame` 重設所有座位、庫存、兩張牆表、回合及勝者。`M` 返回主選單重選。
+
+兩種模式都由 `GetNextAction` 呼叫 `ReadLocalAction`，每回合以當前棋子重設游標。`ApplyAction` 拒絕時保留原局並提示同一位玩家。成功後由 `AdvanceTurn` 換手，若移動抵達目標邊則保留當前玩家，直接進入 `ShowGameOverMenu`。勝後再送動作會得到 `ERR_GAME_OVER`。
+
+### 本機畫面
+
+- `DrawBoardRow` 的上、下邊為紅、藍，四人局才加上左黃、右紫。四角優先採用上、下邊色。
+- `DrawPlayers` 和 `DrawStatus` 依 `playerCount` 繪製。側欄每人一行，方向取自 `goalSideTable`。`DrawWalls` 依 `wallOwner` 取色。側欄與結算共用 `DrawPlayerBanner`。
+- 小版面以變色保留游標下的棋子或 `[]`。非法預覽以紅色標示，已放的牆優先顯示，左側與上方另標出錨點和方向。
 
 ## 5. 操作（Phase 5–6）
 
@@ -211,17 +219,9 @@ flowchart TD
 | 4B | 放牆幾何與正式提交 | 幾何檢查與 `ApplyAction` 已實作，待 Windows 驗收 |
 | 5 | 鍵盤、預覽、提示與錯誤回饋 | 已實作，待 rebase 後 Windows 複驗 |
 | 6 | 選單、暫停、重開、結束畫面 | 已實作，待 rebase 後 Windows 複驗 |
+| 4P | 本機四人與模式切換 | 已實作，待 Windows 驗收 |
 
-## 7. 四人版與連線版的接口
-
-目前只開放本機雙人，選單上的 4P、Online 標示 `(not yet)`。
-
-**四人版**要補的：
-- `ShowMainMenu` 接受 `2`，`RunMatch` 對 `MODE_LOCAL_4P` 呼叫 `InitializeGame(…, PLAYERS_4P)`。
-- Renderer：P3、P4 的顏色與代號、左右兩側的目標邊配色、側欄四人庫存。
-- 先手與出手順序：目前是 0 → 1 → 2 → 3（上、下、左、右），不是順時針。要順時針得加一張出手順序表，或重排座位編號。
-
-規則（多對手跳躍）、BFS 目標邊、牆數、換手都已經是通用的，不用改。
+## 7. 連線版預留接口
 
 **連線版**要補的：
 - `ReadRemoteAction(pGame, pAction)`：從 socket 收一行文字轉成 `GameAction`，接在 `GetNextAction` 的 `SOURCE_REMOTE` 分支。
