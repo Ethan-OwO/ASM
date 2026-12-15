@@ -49,10 +49,17 @@ GameState STRUCT                     ; 172 bytes
 GameState ENDS
 
 GameAction STRUCT                    ; 一步動作，鍵盤和網路都轉成這個格式
-    actKind  DWORD ?                 ; ACTION_MOVE / ACTION_WALL / ACTION_QUIT
+    actKind  DWORD ?                 ; ACTION_MOVE / ACTION_WALL / ACTION_QUIT / ACTION_NEW_GAME / ACTION_EXIT_APP
     actCell  DWORD ?                 ; 移動目標
     actRow, actCol, actWall          ; 牆錨點與方向（各 DWORD）
 GameAction ENDS
+
+SelectionState STRUCT                ; 介面選取狀態（只在 Input / Renderer 使用，不進 GameState）
+    selMode  DWORD ?                 ; SEL_MOVE / SEL_WALL
+    selRow   DWORD ?                 ; 移動 0..8；放牆 0..7
+    selCol   DWORD ?                 ; 移動 0..8；放牆 0..7
+    selWall  DWORD ?                 ; WALL_HORIZONTAL / WALL_VERTICAL
+SelectionState ENDS
 ```
 
 座位固定，編號決定出生格與目標邊：
@@ -84,10 +91,10 @@ GameAction ENDS
 | `src/rules/path.inc` | Pathfinding | `HasPathToGoal`（BFS） |
 | `src/rules/rules.inc` | Rules | `BuildLegalMoves`、`ValidateMove`、`CheckWallGeometry`、`ValidateWall` |
 | `src/game/game.inc` | GameManager | `InitializeGame`、`ApplyAction`（驗證 → 提交 → 判勝 / 換手）、`AdvanceTurn` |
-| `src/ui/input.inc` | Input | `ReadLocalAction`：按鍵 → `GameAction`（目前為暫代） |
-| `src/ui/render.inc` | Renderer | 版面、座標換算、畫棋盤 / 牆 / 棋子 / 側欄 |
-| `src/ui/menu.inc` | Menu | `ShowMainMenu`：回傳模式 |
-| `src/app/match.inc` | Match | `RunMatch` 主迴圈、`GetNextAction` 依來源分派 |
+| `src/ui/input.inc` | Input | `ResetSelection`、`ReadCommand`、`UpdateSelection`、`ReadLocalAction`（按鍵 → `GameAction`，`Esc` 觸發暫停） |
+| `src/ui/render.inc` | Renderer | 版面、座標換算、畫棋盤 / 牆 / 棋子 / 側欄、`DrawMoveHints`、`DrawMoveCursor`、`DrawWallPreview`、`DrawSelection`、`DrawBoardSelection`、`DrawActionMessage` |
+| `src/ui/menu.inc` | Menu | `ShowMainMenu`、`ShowPauseMenu`、`ShowGameOverMenu` |
+| `src/app/match.inc` | Match | `RunMatch` 主迴圈（含新局、結束選單、錯誤訊息提示）、`GetNextAction` 依來源分派 |
 | `tests/path_tests.inc` | BFS 自測 | `TestPaths` 驗證四個目標邊與候選牆，先於 `board_tests.inc` 引入 |
 | `tests/board_tests.inc` | 自測入口 | `RUN_BOARD_TESTS EQU 1` 時，`RunBoardTests` 以 `ReportBoardTest` 統一輸出各組結果 |
 
@@ -97,13 +104,14 @@ GameAction ENDS
 Main → Menu
      → Match → GameManager → Rules → Pathfinding → Board
              │             → Player
-             → Input / Renderer → Board（唯讀）
+             ├→ Input → Renderer / Menu
+             └→ Renderer → Rules（唯讀） / Board（唯讀）
 ```
 
 - 只有 **GameManager** 可以修改正式 `gameData`。
 - Rules 只讀正式棋局，試放只寫局部副本。
 - Pathfinding 忽略對手佔位（棋子會移動，牆不會）。終點一律用 `IsGoalCell(playerId, cell)` 判斷，不寫死列號。
-- Input 只改介面狀態；Renderer 只讀。
+- Input 只改介面選取狀態 `SelectionState`；Renderer 只讀（可呼叫 Rules 的唯讀查詢繪製提示與預覽）。
 
 ## 4. BFS 路徑搜尋（Phase 4A）
 
@@ -177,16 +185,21 @@ flowchart TD
 | `ApplyAction` | `pGame, pAction` | `RESULT_OK` / Rules 錯誤碼 / `ERR_BAD_ACTION` / `ERR_GAME_OVER` |
 | `AdvanceTurn` | `pGame` | 無 |
 | `ReadLocalAction` | `pGame, pAction` | 無，寫入 `pAction` |
+| `ShowPauseMenu` | 無 | `EAX = CMD_NEW_GAME / CMD_MAIN_MENU / CMD_QUIT / CMD_CANCEL` |
+| `ShowGameOverMenu` | `winnerId` | `EAX = CMD_NEW_GAME / CMD_MAIN_MENU / CMD_QUIT` |
+| `DrawBoardSelection` | `pGame, pSel` | 無（重畫盤面與選取預覽） |
+| `DrawActionMessage` | `errCode` | 無（在 footer 印出拒絕原因） |
+| `RunMatch` | `mode` | `EAX = MODE_QUIT` 結束程式，或非零回主選單 |
 
-`RunMatch` 迴圈：畫面 → `GetNextAction` → `ApplyAction` → 判勝。動作一律套在 `currentPlayer` 身上，非法動作棋局不變、重問同一人。
+`RunMatch` 迴圈：畫面（含錯誤訊息）→ `GetNextAction` → 處理 `ACTION_NEW_GAME` / `ACTION_QUIT` / `ACTION_EXIT_APP` → `ApplyAction` → 判勝後進入 `ShowGameOverMenu`。動作一律套在 `currentPlayer` 身上，非法動作棋局不變、顯示錯誤並重問同一人。
 
-## 5. 操作（Phase 5）
+## 5. 操作（Phase 5–6）
 
 | 模式 | 按鍵 |
 |---|---|
-| 移動 | WASD 選格、Enter 確認、F 進入放牆、Esc 暫停 |
-| 放牆 | WASD 移動錨點、R 旋轉、Enter 確認、Esc 取消 |
-| 暫停 / 結束 | N 新局、M 主選單、Q 離開 |
+| 移動 | WASD / 方向鍵選格、Enter 確認、F 進入放牆、Esc 暫停 |
+| 放牆 | WASD / 方向鍵移動錨點、R 旋轉、Enter 確認、Esc 取消 |
+| 暫停 / 結束 | N 新局、M 主選單、Q 離開（暫停時另支援 Esc 繼續） |
 
 ## 6. 開發階段
 
@@ -196,8 +209,8 @@ flowchart TD
 | 3 | 移動、跳躍、換手、判勝 | 已實作，待 Windows 驗收 |
 | 4A | BFS 與候選牆路徑檢查 | 已整合至 `RunBoardTests`，待 Windows 驗收 |
 | 4B | 放牆幾何與正式提交 | 幾何檢查與 `ApplyAction` 已實作，待 Windows 驗收 |
-| 5 | 鍵盤、預覽、局部重畫 | 未開始 |
-| 6 | 選單、暫停、重開、結束畫面 | 主選單與勝者畫面已寫，未在 Windows 驗證；暫停、重開未開始 |
+| 5 | 鍵盤、預覽、提示與錯誤回饋 | 已實作，待 rebase 後 Windows 複驗 |
+| 6 | 選單、暫停、重開、結束畫面 | 已實作，待 rebase 後 Windows 複驗 |
 
 ## 7. 四人版與連線版的接口
 

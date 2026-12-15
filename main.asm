@@ -22,6 +22,8 @@ menuLoop:
     cmp eax, MODE_QUIT
     je quitGame
     invoke RunMatch, eax
+    cmp eax, MODE_QUIT
+    je quitGame
     jmp menuLoop
 quitGame:
     exit

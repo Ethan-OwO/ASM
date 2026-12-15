@@ -6,6 +6,12 @@
     menuLocal4      BYTE "2   Local  4P      (not yet)",0
     menuOnline      BYTE "3   Online         (not yet)",0
     menuQuit        BYTE "Q   Quit",0
+    pauseTitle      BYTE "GAME PAUSED",0
+    pausePrompt     BYTE "N  New game    M  Main menu    Q  Quit    Esc  Resume",0
+    winP1Text       BYTE "Winner: P1 (RED) ",0
+    winP2Text       BYTE "Winner: P2 (BLUE)",0
+    gameOverPrompt  BYTE "N  New game    M  Main menu    Q  Quit",0
+    clearFooterLine BYTE "                                                        ",0
 
 .code
 ; ShowMainMenu - draw the main menu and wait for a choice
@@ -43,3 +49,65 @@ pickQuit:
     mov eax, MODE_QUIT
     ret
 ShowMainMenu ENDP
+
+; ShowPauseMenu - show pause prompt at the footer and wait for N, M, Q or Esc
+; in:  none
+; out: EAX = CMD_NEW_GAME, CMD_MAIN_MENU, CMD_QUIT or CMD_CANCEL
+; clobbers: eax, ecx, edx, flags
+ShowPauseMenu PROC USES ebx edi
+    call GetTextColor
+    movzx edi, al
+    invoke PrintAt, ORIGIN_X, footerY, COLOR_TEXT, ADDR clearFooterLine
+    invoke PrintAt, ORIGIN_X, footerY, COLOR_TITLE, ADDR pauseTitle
+    mov ebx, footerY
+    inc ebx
+    invoke PrintAt, ORIGIN_X, ebx, COLOR_TEXT, ADDR pausePrompt
+    mov eax, edi
+    call SetTextColor
+readPauseKey:
+    call ReadCommand
+    cmp eax, CMD_NEW_GAME
+    je pauseDone
+    cmp eax, CMD_MAIN_MENU
+    je pauseDone
+    cmp eax, CMD_QUIT
+    je pauseDone
+    cmp eax, CMD_CANCEL
+    je pauseDone
+    jmp readPauseKey
+pauseDone:
+    ret
+ShowPauseMenu ENDP
+
+; ShowGameOverMenu - show winner and post-game options at the footer
+; in:  winnerId (PLAYER_ONE or PLAYER_TWO)
+; out: EAX = CMD_NEW_GAME, CMD_MAIN_MENU or CMD_QUIT
+; clobbers: eax, ecx, edx, flags
+ShowGameOverMenu PROC USES ebx edi, winnerId:DWORD
+    call GetTextColor
+    movzx edi, al
+    invoke PrintAt, ORIGIN_X, footerY, COLOR_TEXT, ADDR clearFooterLine
+    cmp winnerId, PLAYER_ONE
+    jne showP2Winner
+    invoke PrintAt, ORIGIN_X, footerY, COLOR_P1, ADDR winP1Text
+    jmp showGameOverKeys
+showP2Winner:
+    invoke PrintAt, ORIGIN_X, footerY, COLOR_P2, ADDR winP2Text
+showGameOverKeys:
+    mov ebx, footerY
+    inc ebx
+    invoke PrintAt, ORIGIN_X, ebx, COLOR_TEXT, ADDR gameOverPrompt
+    mov eax, edi
+    call SetTextColor
+readGameOverKey:
+    call ReadCommand
+    cmp eax, CMD_NEW_GAME
+    je gameOverDone
+    cmp eax, CMD_MAIN_MENU
+    je gameOverDone
+    cmp eax, CMD_QUIT
+    je gameOverDone
+    jmp readGameOverKey
+gameOverDone:
+    ret
+ShowGameOverMenu ENDP

@@ -115,7 +115,9 @@ GameState ENDS
 ACTION_NONE         EQU 0
 ACTION_MOVE         EQU 1       ; uses actCell
 ACTION_WALL         EQU 2       ; uses actRow, actCol, actWall
-ACTION_QUIT         EQU 3       ; leave the game, back to the main menu
+ACTION_QUIT         EQU 3       ; leave the match, back to the main menu
+ACTION_NEW_GAME     EQU 4       ; restart the current match
+ACTION_EXIT_APP     EQU 5       ; quit the application
 
 GameAction STRUCT
     actKind         DWORD ?
@@ -134,6 +136,31 @@ MODE_QUIT           EQU 0
 MODE_LOCAL_2P       EQU 1
 MODE_LOCAL_4P       EQU 2       ; not available yet
 MODE_ONLINE         EQU 3       ; not available yet
+
+; UI selection mode, commands, and cursor selection (shared by Input, Renderer, Menu)
+SEL_MOVE            EQU 0
+SEL_WALL            EQU 1
+
+CMD_NONE            EQU 0
+CMD_UP              EQU 1
+CMD_RIGHT           EQU 2
+CMD_DOWN            EQU 3
+CMD_LEFT            EQU 4
+CMD_CONFIRM         EQU 5       ; Enter
+CMD_TOGGLE_WALL     EQU 6       ; F: enter or exit wall mode
+CMD_ROTATE_WALL     EQU 7       ; R: toggle horizontal / vertical wall
+CMD_CANCEL          EQU 8       ; Esc: cancel wall mode or pause/quit in move mode
+CMD_NEW_GAME        EQU 9       ; N: new game (pause / game-over screen)
+CMD_MAIN_MENU       EQU 10      ; M: main menu (pause / game-over screen)
+CMD_QUIT            EQU 11      ; Q: quit (pause / game-over screen)
+
+; Fields use a sel prefix to avoid clashing with parameter names.
+SelectionState STRUCT
+    selMode         DWORD ?     ; SEL_MOVE or SEL_WALL
+    selRow          DWORD ?     ; 0..BOARD_ROWS-1 in move mode; 0..WALL_ROWS-1 in wall mode
+    selCol          DWORD ?     ; 0..BOARD_COLS-1 in move mode; 0..WALL_COLS-1 in wall mode
+    selWall         DWORD ?     ; WALL_HORIZONTAL or WALL_VERTICAL
+SelectionState ENDS
 
 ; Console layout (full and small share the gaps). Positions derive from origin, tile size and gap.
 TILE_W              EQU 6
@@ -168,11 +195,14 @@ COLOR_BOTTOM        EQU white + (blue * 16)
 COLOR_VALID         EQU lightGreen
 COLOR_INVALID       EQU lightRed
 
-; Forward declarations for calls from main only; everything else is included in dependency order.
-InitializeGame PROTO, pGame:PTR GameState, playerCount:DWORD
-DrawBoard      PROTO, pGame:PTR GameState
-ShowMainMenu   PROTO
-RunMatch       PROTO, mode:DWORD
+; Forward declarations for cross-module calls in dependency order.
+InitializeGame     PROTO, pGame:PTR GameState, playerCount:DWORD
+DrawBoard          PROTO, pGame:PTR GameState
+DrawSelection      PROTO, pGame:PTR GameState, pSel:PTR SelectionState
+DrawBoardSelection PROTO, pGame:PTR GameState, pSel:PTR SelectionState
+ShowMainMenu       PROTO
+ShowPauseMenu      PROTO
+RunMatch           PROTO, mode:DWORD
 IF RUN_BOARD_TESTS
     RunBoardTests PROTO
 ENDIF
