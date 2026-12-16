@@ -664,6 +664,15 @@ IsBoardVisible PROC
     ret
 IsBoardVisible ENDP
 
+; FitsWindow - check the current window size again (the last draw may be out of date)
+; in:  none
+; out: EAX = 1 the board still fits, 0 too small (the next DrawBoard shows the message)
+; clobbers: eax, ecx, edx, flags
+FitsWindow PROC
+    call ChooseLayout
+    ret
+FitsWindow ENDP
+
 ; DrawBoardSelection - redraw the full board and overlay the active selection state
 ; in:  pGame (read only), pSel (SelectionState; may be NULL)
 ; out: none
