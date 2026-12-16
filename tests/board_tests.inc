@@ -43,6 +43,13 @@ TestGameReset PROC USES esi edi
     add edi, SIZEOF PlayerState
     cmp [edi].PlayerState.cellId, NO_CELL
     jne resetFailed
+    cmp [edi].PlayerState.remainingWalls, 0
+    jne resetFailed
+    add edi, SIZEOF PlayerState
+    cmp [edi].PlayerState.cellId, NO_CELL
+    jne resetFailed
+    cmp [edi].PlayerState.remainingWalls, 0
+    jne resetFailed
     cmp [esi].GameState.playerCount, PLAYERS_2P
     jne resetFailed
     cmp [esi].GameState.winner, NO_PLAYER
@@ -672,11 +679,19 @@ wallsFailed:
     ret
 TestWalls ENDP
 
-; ---------- 4P groundwork and GameManager (docs/TESTING.md T30-T36) ----------
+; Four-player and GameManager tests (T30-T39).
 .data
     fourText      BYTE "4P setup",0
     crowdText     BYTE "Crowd jumps",0
     actionText    BYTE "Actions",0
+    roundText     BYTE "4P walls",0
+    winsText      BYTE "4P wins",0
+    restartText   BYTE "Restart",0
+    roundOrder    DWORD PLAYER_TWO, PLAYER_THREE, PLAYER_FOUR, PLAYER_ONE
+    ; One step from each goal, away from the starting pawns.
+    beforeGoal    DWORD 7 * BOARD_COLS + 1, BOARD_COLS + 1, BOARD_COLS + 7, BOARD_COLS + 1
+    winningCell   DWORD P1_GOAL_ROW * BOARD_COLS + 1, P2_GOAL_ROW * BOARD_COLS + 1, BOARD_COLS + 8, BOARD_COLS
+    restartCounts DWORD PLAYERS_4P, PLAYERS_2P, PLAYERS_4P
     ; T32: P1 (4,4), P2 (3,4), P3 (2,4), P4 (3,5)
     t32Moves      DWORD 3 * BOARD_COLS + 3, 4 * BOARD_COLS + 3, 4 * BOARD_COLS + 5, 5 * BOARD_COLS + 4
     ; T33: P1 (4,4), P2 (3,4), P3 (2,4), P4 (4,5), plus V(3,5)
@@ -708,10 +723,12 @@ TestFourPlayerSetup PROC USES esi edi
     jne fourFailed
     cmp [edi + 3 * SIZEOF PlayerState].PlayerState.cellId, P4_START_CELL
     jne fourFailed
+    mov ecx, PLAYERS_4P
+checkFourStocks:
     cmp [edi].PlayerState.remainingWalls, WALLS_4P
     jne fourFailed
-    cmp [edi + 3 * SIZEOF PlayerState].PlayerState.remainingWalls, WALLS_4P
-    jne fourFailed
+    add edi, SIZEOF PlayerState
+    loop checkFourStocks
 
     ; T30: goal edges
     invoke IsGoalCell, PLAYER_THREE, 0 * BOARD_COLS + (BOARD_COLS - 1)
@@ -727,10 +744,17 @@ TestFourPlayerSetup PROC USES esi edi
     test eax, eax
     jnz fourFailed
 
-    ; T31: turn order
-    mov [esi].GameState.currentPlayer, PLAYER_FOUR
+    ; T31: check the full cycle, including the wrap from P4 to P1.
+    xor edi, edi
+checkTurn:
+    mov eax, roundOrder[edi*TYPE DWORD]
+    cmp [esi].GameState.currentPlayer, eax
+    jne fourFailed
     invoke AdvanceTurn, esi
-    cmp [esi].GameState.currentPlayer, PLAYER_ONE
+    inc edi
+    cmp edi, PLAYERS_4P
+    jb checkTurn
+    cmp [esi].GameState.currentPlayer, FIRST_PLAYER
     jne fourFailed
     invoke InitializeGame, esi, PLAYERS_2P
     invoke AdvanceTurn, esi
@@ -865,6 +889,134 @@ actionsFailed:
     ret
 TestActions ENDP
 
+; TestFourWalls - commit one wall per seat in a full round (T37)
+; in:  none
+; out: EAX = 1 pass, 0 fail
+; clobbers: eax, ecx, edx, flags
+TestFourWalls PROC USES ebx esi edi
+    LOCAL fixture:GameState, action:GameAction
+
+    lea esi, fixture
+    invoke InitializeGame, esi, PLAYERS_4P
+    mov action.actKind, ACTION_WALL
+    mov action.actWall, WALL_HORIZONTAL
+    mov action.actCol, 0
+    xor ebx, ebx
+placeRoundWall:
+    mov edi, roundOrder[ebx*TYPE DWORD]
+    cmp [esi].GameState.currentPlayer, edi
+    jne roundFailed
+    mov action.actRow, ebx
+    invoke ApplyAction, esi, ADDR action
+    cmp eax, RESULT_OK
+    jne roundFailed
+    imul ecx, ebx, WALL_COLS
+    cmp [esi+ecx].GameState.wallAt, WALL_HORIZONTAL
+    jne roundFailed
+    movzx eax, [esi+ecx].GameState.wallOwner
+    cmp eax, edi
+    jne roundFailed
+    imul edi, edi, SIZEOF PlayerState
+    cmp [esi+edi].GameState.players.remainingWalls, WALLS_4P - 1
+    jne roundFailed
+    inc ebx
+    cmp ebx, PLAYERS_4P
+    jb placeRoundWall
+    cmp [esi].GameState.currentPlayer, FIRST_PLAYER
+    jne roundFailed
+    mov eax, 1
+    ret
+roundFailed:
+    xor eax, eax
+    ret
+TestFourWalls ENDP
+
+; TestFourWins - reach each goal edge and reject a move back after victory (T38)
+; in:  none
+; out: EAX = 1 pass, 0 fail
+; clobbers: eax, ecx, edx, flags
+TestFourWins PROC USES ebx esi edi
+    LOCAL fixture:GameState, action:GameAction
+
+    lea esi, fixture
+    lea edi, [esi].GameState.players
+    mov action.actKind, ACTION_MOVE
+    xor ebx, ebx
+tryWinner:
+    invoke InitializeGame, esi, PLAYERS_4P
+    mov [esi].GameState.currentPlayer, ebx
+    invoke MovePlayer, edi, ebx, beforeGoal[ebx*TYPE DWORD]
+    mov eax, winningCell[ebx*TYPE DWORD]
+    mov action.actCell, eax
+    invoke ApplyAction, esi, ADDR action
+    cmp eax, RESULT_OK
+    jne winsFailed
+    cmp [esi].GameState.winner, ebx
+    jne winsFailed
+    cmp [esi].GameState.currentPlayer, ebx
+    jne winsFailed
+
+    mov eax, beforeGoal[ebx*TYPE DWORD]
+    mov action.actCell, eax
+    invoke ApplyAction, esi, ADDR action
+    cmp eax, ERR_GAME_OVER
+    jne winsFailed
+    invoke GetPlayerAt, esi, winningCell[ebx*TYPE DWORD]
+    cmp eax, ebx
+    jne winsFailed
+    inc ebx
+    cmp ebx, PLAYERS_4P
+    jb tryWinner
+    mov eax, 1
+    ret
+winsFailed:
+    xor eax, eax
+    ret
+TestFourWins ENDP
+
+; TestRestarts - compare 4P restart and both mode changes with fresh games (T39)
+; in:  none
+; out: EAX = 1 pass, 0 fail
+; clobbers: eax, ecx, edx, flags
+TestRestarts PROC USES ebx esi edi
+    LOCAL fixture:GameState, fresh:GameState
+
+    invoke InitializeGame, ADDR fixture, PLAYERS_4P
+    xor ebx, ebx
+checkRestart:
+    ; Leave a winner, a moved pawn and a spent wall in the previous game.
+    mov fixture.currentPlayer, PLAYER_ONE
+    mov fixture.winner, PLAYER_ONE
+    mov fixture.players.cellId, CELL_COUNT - 1
+    dec fixture.players.remainingWalls
+    mov fixture.wallAt, WALL_VERTICAL
+    mov fixture.wallOwner, PLAYER_ONE
+    invoke InitializeGame, ADDR fixture, restartCounts[ebx*TYPE DWORD]
+    cmp eax, RESULT_OK
+    jne restartFailed
+    ; A stale seat in both fixtures must not compare equal by accident.
+    lea edi, fresh
+    mov ecx, SIZEOF GameState
+    mov al, 0A5h
+    cld
+    rep stosb
+    invoke InitializeGame, ADDR fresh, restartCounts[ebx*TYPE DWORD]
+    lea esi, fixture
+    lea edi, fresh
+    mov ecx, SIZEOF GameState
+    cld
+    repe cmpsb
+    jne restartFailed
+    inc ebx
+    cmp ebx, LENGTHOF restartCounts
+    jb checkRestart
+    mov eax, 1
+    ret
+restartFailed:
+    xor eax, eax
+    ret
+TestRestarts ENDP
+
 ; ReportBoardTest - print one [PASS]/[FAIL] entry
 ; in:  pName, passed (1/0)
 ; out: none
@@ -881,7 +1033,7 @@ printResult:
     ret
 ReportBoardTest ENDP
 
-; RunBoardTests - run all self-test groups, three or four per line
+; RunBoardTests - run all self-test groups, four per line
 ; in:  none
 ; out: none
 ; clobbers: eax, ecx, edx, flags
@@ -893,6 +1045,8 @@ RunBoardTests PROC USES ebx
     invoke ReportBoardTest, OFFSET cellText, eax
     call TestOpenEdges
     invoke ReportBoardTest, OFFSET edgeText, eax
+    call TestRestarts
+    invoke ReportBoardTest, OFFSET restartText, eax
     call Crlf
     call TestGoalRows
     invoke ReportBoardTest, OFFSET goalText, eax
@@ -900,6 +1054,8 @@ RunBoardTests PROC USES ebx
     invoke ReportBoardTest, OFFSET anchorText, eax
     call TestWallOwners
     invoke ReportBoardTest, OFFSET ownerText, eax
+    call TestFourWins
+    invoke ReportBoardTest, OFFSET winsText, eax
     call Crlf
     call TestMoves
     invoke ReportBoardTest, OFFSET moveText, eax
@@ -929,6 +1085,8 @@ pathsReported:
     invoke ReportBoardTest, OFFSET crowdText, eax
     call TestActions
     invoke ReportBoardTest, OFFSET actionText, eax
+    call TestFourWalls
+    invoke ReportBoardTest, OFFSET roundText, eax
     call Crlf
     ret
 RunBoardTests ENDP

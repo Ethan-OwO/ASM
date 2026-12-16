@@ -11,7 +11,7 @@ ENDIF
 ; out: EAX = 1 pass, 0 fail
 ; clobbers: eax, ecx, edx, flags
 TestPathCandidate PROC USES esi edi, pGame:PTR GameState, gridRow:DWORD, gridCol:DWORD, wallKind:DWORD
-    LOCAL snapshot:GameState
+    LOCAL snapshot:GameState, action:GameAction
 
     mov esi, pGame
     lea edi, snapshot
@@ -22,6 +22,18 @@ TestPathCandidate PROC USES esi edi, pGame:PTR GameState, gridRow:DWORD, gridCol
     mov esi, pGame
     mov edx, [esi].GameState.currentPlayer
     invoke ValidateWall, esi, edx, gridRow, gridCol, wallKind
+    cmp eax, ERR_WALL_BLOCKS_PATH
+    jne candidateFailed
+
+    ; Check the commit path too, including stock, owner and turn.
+    mov action.actKind, ACTION_WALL
+    mov eax, gridRow
+    mov action.actRow, eax
+    mov eax, gridCol
+    mov action.actCol, eax
+    mov eax, wallKind
+    mov action.actWall, eax
+    invoke ApplyAction, esi, ADDR action
     cmp eax, ERR_WALL_BLOCKS_PATH
     jne candidateFailed
     lea edi, snapshot
