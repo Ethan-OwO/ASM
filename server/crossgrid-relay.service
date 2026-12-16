@@ -1,0 +1,14 @@
+# Copy of the unit installed on the relay VM (/etc/systemd/system/crossgrid-relay.service).
+[Unit]
+Description=CROSSGRID relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=relay
+ExecStart=/usr/bin/python3 -u /opt/crossgrid/relay.py --port 7777
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

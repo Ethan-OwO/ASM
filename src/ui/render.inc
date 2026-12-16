@@ -8,6 +8,10 @@
     boardTitle      BYTE "CROSSGRID",0
     local2Title     BYTE "LOCAL 2P MATCH",0
     local4Title     BYTE "LOCAL 4P MATCH",0
+    online2Title    BYTE "ONLINE 2P MATCH",0
+    online4Title    BYTE "ONLINE 4P MATCH",0
+    youTag          BYTE "  YOU",0
+    clearFooterLine BYTE FOOTER_W DUP(' '),0
     turnLabel       BYTE "TURN   >  ",0
     winnerLabel     BYTE "WINNER >  ",0
     stockHeader     BYTE "PLAYER      GOAL       WALLS",0
@@ -30,6 +34,8 @@
     pawnTags        DWORD OFFSET tagP1, OFFSET tagP2, OFFSET tagP3, OFFSET tagP4
     playerNames     DWORD OFFSET nameP1, OFFSET nameP2, OFFSET nameP3, OFFSET nameP4
     goalTextBySide  DWORD OFFSET goalUp, OFFSET goalRight, OFFSET goalDown, OFFSET goalLeft
+    ; local 2P, local 4P, online 2P, online 4P
+    matchTitles     DWORD OFFSET local2Title, OFFSET local4Title, OFFSET online2Title, OFFSET online4Title
 
     moveHintFull    BYTE "[  ]",0
     moveHintSmall   BYTE "[]",0
@@ -574,12 +580,17 @@ DrawPlayerBanner ENDP
 ; clobbers: eax, ecx, edx, flags
 DrawStatus PROC USES ebx esi edi, pGame:PTR GameState
     mov esi, pGame
-    mov edx, OFFSET local2Title
+    ; title index: +1 for four players, +2 when online
+    xor eax, eax
     cmp [esi].GameState.playerCount, PLAYERS_4P
-    jne showTitle
-    mov edx, OFFSET local4Title
+    jne titleCountReady
+    inc eax
+titleCountReady:
+    cmp netSeat, NO_PLAYER
+    je showTitle
+    add eax, 2
 showTitle:
-    invoke PrintAt, panelX, 0, COLOR_TITLE, edx
+    invoke PrintAt, panelX, 0, COLOR_TITLE, matchTitles[eax*TYPE DWORD]
     mov eax, [esi].GameState.winner
     mov edx, OFFSET winnerLabel
     cmp eax, NO_PLAYER
@@ -599,6 +610,12 @@ showStock:
     call WriteString
     mov eax, [edi].PlayerState.remainingWalls
     call WriteDec
+    ; online: mark your own seat (netSeat is NO_PLAYER in local games, so never matches)
+    cmp ebx, netSeat
+    jne stockLineDone
+    mov edx, OFFSET youTag
+    call WriteString
+stockLineDone:
     add edi, SIZEOF PlayerState
     inc ebx
     cmp ebx, [esi].GameState.playerCount
@@ -731,3 +748,27 @@ printErrMsg:
 messageDone:
     ret
 DrawActionMessage ENDP
+
+; DrawFooterMessage - replace the footer line with one message
+; in:  ink, pText (at most FOOTER_W characters)
+; out: none
+; clobbers: eax, ecx, edx, flags
+DrawFooterMessage PROC USES edi, ink:DWORD, pText:PTR BYTE
+    call GetTextColor
+    movzx edi, al
+    cmp layoutReady, 1
+    jne footerHidden
+    invoke PrintAt, ORIGIN_X, footerY, COLOR_TEXT, ADDR clearFooterLine
+    invoke PrintAt, ORIGIN_X, footerY, ink, pText
+    mov eax, footerY
+    inc eax
+    invoke PositionAt, 0, eax
+    jmp footerDone
+footerHidden:
+    ; the window is too small for the board: print under the "enlarge the window" notice
+    invoke PrintAt, 0, 2, ink, pText
+footerDone:
+    mov eax, edi
+    call SetTextColor
+    ret
+DrawFooterMessage ENDP

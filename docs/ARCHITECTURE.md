@@ -1,6 +1,6 @@
 # CROSSGRID 架構與規格
 
-本機雙人與四人 Quoridor 類遊戲。Windows Console、32 位元 MASM + Irvine32。連線接口見第 7 節。
+本機雙人、四人與連線 Quoridor 類遊戲。Windows Console、32 位元 MASM + Irvine32。連線版見第 7 節。
 
 ## 1. 遊戲規則
 
@@ -91,10 +91,13 @@ SelectionState ENDS
 | `src/rules/path.inc` | Pathfinding | `HasPathToGoal`（BFS） |
 | `src/rules/rules.inc` | Rules | `BuildLegalMoves`、`ValidateMove`、`CheckWallGeometry`、`ValidateWall` |
 | `src/game/game.inc` | GameManager | `InitializeGame`、`ApplyAction`（驗證 → 提交 → 判勝 / 換手）、`AdvanceTurn` |
-| `src/ui/input.inc` | Input | `ResetSelection`、`ReadKeyEvent`（不用 Irvine `ReadChar`：它每次輪詢都清空輸入緩衝，快速連按會掉鍵）、`ReadCommand`、`UpdateSelection`、`ReadLocalAction`（按鍵 → `GameAction`，`Esc` 觸發暫停） |
+| `src/net/net.inc` | Net | Winsock：`NetConnect`、`NetPollMessage`（select + 收滿 4 byte）、`NetSendBytes`、`NetSendAction`、`NetClose`、`NetLeave`；編解碼 `EncodeAction`、`DecodeMessage`。不碰畫面與規則 |
+| `src/ui/input.inc` | Input | `ResetSelection`、`ReadKeyEvent`（不用 Irvine `ReadChar`：它每次輪詢都清空輸入緩衝，快速連按會掉鍵）、`PeekKeyEvent`（不阻塞，等網路時用）、`ReadCommand`、`UpdateSelection`、`ReadLocalAction`（按鍵 → `GameAction`，`Esc` 觸發暫停） |
 | `src/ui/render.inc` | Renderer | 版面、座標換算、畫棋盤 / 牆 / 棋子 / 側欄、`DrawMoveHints`、`DrawMoveCursor`、`DrawWallPreview`、`DrawSelection`、`DrawBoardSelection`、`DrawActionMessage`、`IsBoardVisible`、`FitsWindow` |
-| `src/ui/menu.inc` | Menu | `ShowMainMenu`、`ShowPauseMenu`、`ShowGameOverMenu` |
-| `src/app/match.inc` | Match | `RunMatch` 主迴圈（含新局、結束選單、錯誤訊息提示）、`GetNextAction` 依來源分派 |
+| `src/ui/menu.inc` | Menu | `ShowMainMenu`、`ShowPauseMenu`、`ShowGameOverMenu`（連線時不提供 N） |
+| `src/app/online.inc` | Online | `JoinOnlineGame`（人數、伺服器、房號、等 `S`）、`ReadRemoteAction`、`ShowNetworkEnd` |
+| `src/app/match.inc` | Match | `RunMatch` 主迴圈（含新局、結束選單、錯誤訊息提示、送出本機動作、不同步偵測）、`GetNextAction` 依來源分派 |
+| `server/relay.py` | Relay | Python asyncio 伺服器：房號配對、發座位、轉發。不懂規則 |
 | `tests/path_tests.inc` | BFS 自測 | `TestPaths` 驗證四個目標邊與候選牆，先於 `board_tests.inc` 引入 |
 | `tests/board_tests.inc` | 自測入口 | `RUN_BOARD_TESTS EQU 1` 時，`RunBoardTests` 以 `ReportBoardTest` 統一輸出各組結果 |
 
@@ -104,8 +107,10 @@ SelectionState ENDS
 Main → Menu
      → Match → GameManager → Rules → Pathfinding → Board
              │             → Player
+             ├→ Online → Net、Input、Renderer、Menu
+             ├→ Net（送出本機動作）
              ├→ Input → Renderer / Menu
-             └→ Renderer → Rules（唯讀） / Board（唯讀）
+             └→ Renderer → Rules（唯讀） / Board（唯讀）、Net 的 netSeat（唯讀）
 ```
 
 - 只有 **GameManager** 可以修改正式 `gameData`。
@@ -191,7 +196,7 @@ flowchart TD
 | `DrawActionMessage` | `errCode` | 無（在 footer 印出拒絕原因） |
 | `RunMatch` | `mode` | `EAX = MODE_QUIT` 結束程式，或非零回主選單 |
 
-`ShowMainMenu` 接受 `1`、`2`、`Q` 或 `Esc`，忽略未開放的 `3`。`RunMatch` 將 `MODE_LOCAL_2P`、`MODE_LOCAL_4P` 對應到 `PLAYERS_2P`、`PLAYERS_4P`。暫停和結算的 `N` 都沿用這次選擇，呼叫 `InitializeGame` 重設所有座位、庫存、兩張牆表、回合及勝者。`M` 返回主選單重選。
+`ShowMainMenu` 接受 `1`、`2`、`3`（連線，見第 7 節）、`Q` 或 `Esc`。`RunMatch` 將 `MODE_LOCAL_2P`、`MODE_LOCAL_4P` 對應到 `PLAYERS_2P`、`PLAYERS_4P`。暫停和結算的 `N` 都沿用這次選擇，呼叫 `InitializeGame` 重設所有座位、庫存、兩張牆表、回合及勝者。`M` 返回主選單重選。
 
 兩種模式都由 `GetNextAction` 呼叫 `ReadLocalAction`，每回合以當前棋子重設游標。`ApplyAction` 拒絕時保留原局並提示同一位玩家；`RunMatch` 把被拒的動作留在 `pAction` 傳回，若是放牆就直接回到放牆模式、停在同一個錨點與方向。成功或新局時 `pAction` 先設為 `ACTION_NONE`。成功後由 `AdvanceTurn` 換手，若移動抵達目標邊則保留當前玩家，直接進入 `ShowGameOverMenu`。勝後再送動作會得到 `ERR_GAME_OVER`。
 
@@ -222,10 +227,65 @@ flowchart TD
 | 5 | 鍵盤、預覽、提示與錯誤回饋 | Windows 已實玩移動、放牆、錯誤訊息；介面驗收表其餘項目待驗 |
 | 6 | 選單、暫停、重開、結束畫面 | Windows 已實玩選單、暫停、離開；重開與結束畫面待驗 |
 | 4P | 本機四人與模式切換 | Windows 自測通過、可開局；四人實玩待驗 |
+| Online | relay、Winsock、大廳、遠端動作來源 | relay 單元測試通過；Windows 實測見 PR |
 
-## 7. 連線版預留接口
+## 7. 連線版
 
-**連線版**要補的：
-- `ReadRemoteAction(pGame, pAction)`：從 socket 收一行文字轉成 `GameAction`，接在 `GetNextAction` 的 `SOURCE_REMOTE` 分支。
-- `RunMatch` 依模式把對方座位設成 `SOURCE_REMOTE`；本機玩家的動作 `ApplyAction` 成功後送出（迴圈裡已標好位置）。
-- `GameAction` 的欄位就是協定內容：移動送格號，放牆送錨點列、欄與方向。
+### 架構
+
+```text
+main.exe (P1) ──TCP──┐                 ┌──TCP── main.exe (P2)
+                     ├── relay.py :7777 ┤
+main.exe (P3) ──TCP──┘   房號配對、轉發  └──TCP── main.exe (P4)
+```
+
+- **Relay 拓撲**：每位玩家都主動連到 relay，所以任何 NAT 後面都能玩（路由器只放行內網主動發起的連線）。Relay 收到一行就轉給同房其他人，四人局不需額外邏輯。
+- **Lockstep**：每台電腦各跑一份完整規則，只傳動作。同樣的初始盤面加上同樣順序的同樣動作，得到同樣的盤面。本機動作在自己的 `ApplyAction` 成功後才送出；收到的動作也過 `ApplyAction`，被拒代表兩邊盤面已經不同（或對方程式有 bug），直接結束，不嘗試修正。
+- **Relay 不懂規則**：規則只有 MASM 一份，不必在 Python 重寫。
+
+### 協定
+
+所有遊戲訊息都是 **4 byte ASCII，以 LF 結尾**。TCP 是位元組串流，一次 `recv` 可能只拿到半則或兩則黏在一起；固定長度讓 `NetPollMessage` 只要「收滿 4 byte 就是一則」，不必找換行。用 ASCII 是為了能用 `nc` 手動測 relay。
+
+| 方向 | 訊息 | 意義 |
+|---|---|---|
+| 玩家 → relay | `JOIN <房號> <人數>\n` | 連上後送一次。房號 1–8 個英數字（不分大小寫），人數 2 或 4 |
+| relay → 玩家 | `S<座位><人數>\n` | 人到齊，開局。座位依加入順序 0..n−1，即 P1..P4 |
+| relay → 玩家 | `EB_\n` / `EF_\n` / `EN_\n` | 拒絕後斷線：JOIN 格式錯 / 房間已開局 / 房間人數不同 |
+| 玩家 ↔ 玩家 | `M40\n` | 移動到格號 40（兩位數 00–80） |
+| 玩家 ↔ 玩家 | `H34\n` / `V34\n` | 在錨點 row 3、col 4 放水平 / 垂直牆 |
+| 玩家 ↔ 玩家 | `Q__\n` | 離開對局。Relay 偵測到有人斷線時也會對其他人送 `Q__` 並關房 |
+
+Relay 只轉發剛好 3 個字元的行，保護固定長度的框架。開局前收到的行一律丟掉。伺服器端開 TCP keepalive（閒置 60 秒起每 30 秒探測）：GCP 會在 10 分鐘無流量後丟掉連線狀態，家用路由器常常更短。
+
+### 客戶端流程
+
+1. 主選單 `3` → `RunMatch(MODE_ONLINE)` → `JoinOnlineGame`：選人數、輸入伺服器（`host[:port]`，空白用 `NET_DEFAULT_HOST`）與房號 → `NetConnect` → 送 `JOIN` → `WaitForStart` 等 `S`，期間 `Esc` 取消。
+2. 收到 `S<座位><人數>`：`netSeat` = 座位，`playerSource` 自己 `SOURCE_LOCAL`、其他 `SOURCE_REMOTE`，`InitializeGame`。
+3. 輪到遠端座位時 `GetNextAction` → `ReadRemoteAction`：迴圈「`select` 最多等 50 ms → 收資料 → `PeekKeyEvent` 看有沒有 `Esc`」。用 `select` 而不是直接 `recv`，因為阻塞的 `recv` 會讓程式卡住，無法按 `Esc`，也發現不了斷線。等待時按的其他鍵直接丟掉，不會漏到自己的回合。
+4. 收到 `M/H/V` → `DecodeMessage`（只檢查語法）→ `ApplyAction`（檢查合法性）。收到 `Q`、`recv` 回 0 或錯誤、或動作被拒 → `ACTION_NET_CLOSED`，`netCloseReason` 記原因，畫面提示後回主選單。
+5. 有人獲勝時先 `NetClose` 釋放房間（`netSeat` 保留給結束選單用），結束選單只有 `M` / `Q`。離開對局一律走 `NetLeave`：還連著就送 `Q__`，再關連線並清 `netSeat`。
+
+### Winsock
+
+`net.inc` 以 `INCLUDELIB ws2_32.lib` 連結，直接 `INVOKE` stdcall 的 `WSAStartup`、`gethostbyname`、`socket`、`connect`、`send`、`recv`、`select`、`closesocket`。`make.bat` 不用改：`INCLUDELIB` 會把 `ws2_32.lib` 寫進 `.obj` 的預設程式庫清單，LINK 從 `LIB` 路徑找到它。
+
+- `sockaddr_in` 的 port 要 big-endian（網路位元組順序），x86 是 little-endian，所以 `xchg al, ah` 就是 `htons`。
+- `gethostbyname` 同時接受網域名稱與 `34.1.2.3` 這種位址，回傳的位址已經是網路位元組順序。
+- `fd_set` 只放一個 socket（`NetSocketSet`），`select` 只讀 `fd_count` 個項目。
+
+### 已知限制（v1）
+
+- 沒有斷線重連、沒有「再來一局」。
+- 自己的回合時 `ReadLocalAction` 阻塞在鍵盤上，對手此時離開要等你下完這步才會發現。
+- `connect` 是阻塞呼叫，伺服器不存在時要等 Windows 的連線逾時（約 20 秒）。
+
+### 部署
+
+`server/relay.py` 只用 Python 標準函式庫。GCP VM 上由 systemd 執行（設定檔副本見 `server/crossgrid-relay.service`）：
+
+```bash
+sudo cp relay.py /opt/crossgrid/relay.py
+sudo systemctl restart crossgrid-relay
+journalctl -u crossgrid-relay -f     # 看加入、開局、離開紀錄
+```

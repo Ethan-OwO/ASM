@@ -118,6 +118,7 @@ ACTION_WALL         EQU 2       ; uses actRow, actCol, actWall
 ACTION_QUIT         EQU 3       ; leave the match, back to the main menu
 ACTION_NEW_GAME     EQU 4       ; restart the current match
 ACTION_EXIT_APP     EQU 5       ; quit the application
+ACTION_NET_CLOSED   EQU 6       ; online game ended by the network; reason in netCloseReason
 
 GameAction STRUCT
     actKind         DWORD ?
@@ -127,15 +128,78 @@ GameAction STRUCT
     actWall         DWORD ?     ; WALL_HORIZONTAL or WALL_VERTICAL
 GameAction ENDS
 
-; Action source per seat. The online version sets the remote seats to SOURCE_REMOTE.
+; Action source per seat. Online games set every seat except your own to SOURCE_REMOTE.
 SOURCE_LOCAL        EQU 0       ; local keyboard
-SOURCE_REMOTE       EQU 1       ; network (not implemented yet)
+SOURCE_REMOTE       EQU 1       ; network, through the relay
 
 ; Main menu choices; also the mode parameter of RunMatch
 MODE_QUIT           EQU 0
 MODE_LOCAL_2P       EQU 1
 MODE_LOCAL_4P       EQU 2
-MODE_ONLINE         EQU 3       ; not available yet
+MODE_ONLINE         EQU 3       ; 2P or 4P through the relay server
+
+; Online play (see docs/ARCHITECTURE.md section 7). Every message is 4 ASCII bytes ending in LF:
+;   M40  move to cell 40        H34 / V34  wall at anchor row 3, col 4
+;   Q__  player left            S12 / E?_  relay only: start as seat 1 of 2 / join refused
+NET_MSG_LEN         EQU 4
+NET_DEFAULT_PORT    EQU 7777
+NET_DEFAULT_HOST    TEXTEQU <"127.0.0.1">   ; put the relay VM's external IP here for demos
+NET_HOST_MAX        EQU 63      ; server name or address typed in the online menu
+NET_ROOM_MAX        EQU 8       ; room code: 1..8 letters or digits
+NET_POLL_MS         EQU 50      ; how long one wait for network data may block the key check
+
+IF CELL_COUNT GT 100
+    .ERR <Move messages carry the cell number as two decimal digits>
+ENDIF
+IF (WALL_ROWS GT 10) OR (WALL_COLS GT 10)
+    .ERR <Wall messages carry the anchor row and column as one decimal digit each>
+ENDIF
+
+; NetPollMessage results
+NET_POLL_IDLE       EQU 0       ; no complete message yet
+NET_POLL_MESSAGE    EQU 1       ; one 4-byte message copied out
+NET_POLL_CLOSED     EQU 2       ; connection closed or failed
+
+; NetConnect results (RESULT_OK = connected)
+NETERR_WINSOCK      EQU 1       ; WSAStartup failed
+NETERR_HOST         EQU 2       ; server name could not be resolved
+NETERR_CONNECT      EQU 3       ; socket or connect failed
+
+; netCloseReason values, set when an online game ends with ACTION_NET_CLOSED
+NETR_NONE           EQU 0
+NETR_PEER_LEFT      EQU 1       ; the relay sent Q__: another player left
+NETR_LOST           EQU 2       ; connection closed or a send failed
+NETR_DESYNC         EQU 3       ; a received message was malformed or broke the rules
+
+; Winsock 2 (ws2_32.dll) constants and structures
+WINSOCK_VERSION     EQU 0202h   ; 2.2, low byte = major
+AF_INET             EQU 2
+SOCK_STREAM         EQU 1
+IPPROTO_TCP         EQU 6
+INVALID_SOCKET      EQU 0FFFFFFFFh
+SOCKET_ERROR        EQU 0FFFFFFFFh
+WSADATA_SIZE        EQU 400     ; WSADATA is 398 bytes on 32-bit Windows; never read here
+HOSTENT_ADDR_LIST   EQU 12      ; offset of h_addr_list in struct hostent
+
+; struct sockaddr_in: port and address are big-endian (network byte order)
+NetAddress STRUCT
+    addrFamily      WORD ?
+    addrPort        WORD ?
+    addrIp          DWORD ?
+    addrZero        BYTE 8 DUP(?)
+NetAddress ENDS
+
+; fd_set with room for one socket; select reads only setCount entries
+NetSocketSet STRUCT
+    setCount        DWORD ?
+    setSocket       DWORD ?
+NetSocketSet ENDS
+
+; struct timeval
+NetTimeout STRUCT
+    toSeconds       DWORD ?
+    toMicros        DWORD ?
+NetTimeout ENDS
 
 ; UI selection mode, commands, and cursor selection (shared by Input, Renderer, Menu)
 SEL_MOVE            EQU 0

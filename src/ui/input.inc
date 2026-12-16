@@ -2,8 +2,8 @@
 ; May change UI selection state only (cursor, mode, wall kind), never the real game.
 ;
 ; ReadLocalAction is the only entry point and its interface is fixed:
-;   GetNextAction in match.inc calls it for SOURCE_LOCAL seats;
-;   the online version calls ReadRemoteAction there instead, producing the same GameAction.
+;   GetNextAction in match.inc calls it for SOURCE_LOCAL seats and
+;   ReadRemoteAction (online.inc) for SOURCE_REMOTE seats; both produce the same GameAction.
 
 ; ResetSelection - reset cursor to the player's cell in move mode
 ; in:  pGame (read only), playerId, pSel (SelectionState)
@@ -36,6 +36,40 @@ resetSelDone:
     ret
 ResetSelection ENDP
 
+IFNDEF GetNumberOfConsoleInputEvents
+    GetNumberOfConsoleInputEvents PROTO, :DWORD, :PTR DWORD
+ENDIF
+
+; KeyFromRecord - check whether a console input record is a key press
+; in:  pRecord (INPUT_RECORD, read only)
+; out: EAX = 0 not a key press; else bit 16 set, AL = ASCII code (0 for special keys), AH = scan code
+; clobbers: eax, edx, flags
+KeyFromRecord PROC, pRecord:PTR INPUT_RECORD
+    ; key releases, mouse, focus and resize events are not keys
+    mov edx, pRecord
+    cmp [edx].INPUT_RECORD.EventType, KEY_EVENT
+    jne notKeyPress
+    cmp [edx].INPUT_RECORD.Event.bKeyDown, 0
+    je notKeyPress
+    ; Shift, Ctrl, Alt (VK 10h-12h) and Caps Lock (VK 14h) alone are not keys
+    movzx eax, [edx].INPUT_RECORD.Event.wVirtualKeyCode
+    cmp eax, 10h
+    jb keyPressReady
+    cmp eax, 12h
+    jbe notKeyPress
+    cmp eax, 14h
+    je notKeyPress
+keyPressReady:
+    ; bit 16 keeps EAX nonzero for keys whose ASCII and scan codes are both 0
+    mov eax, 10000h
+    mov al, [edx].INPUT_RECORD.Event.uChar.AsciiChar
+    mov ah, BYTE PTR [edx].INPUT_RECORD.Event.wVirtualScanCode
+    ret
+notKeyPress:
+    xor eax, eax
+    ret
+KeyFromRecord ENDP
+
 ; ReadKeyEvent - wait for the next key press; keys typed meanwhile stay queued
 ; in:  none
 ; out: AL = ASCII code (0 for arrows and other special keys), AH = scan code
@@ -52,26 +86,42 @@ nextEvent:
     jz noKeyEvent
     cmp count, 0
     je nextEvent
-    cmp rec.EventType, KEY_EVENT
-    jne nextEvent
-    cmp rec.Event.bKeyDown, 0
-    je nextEvent
-    ; Shift, Ctrl, Alt (VK 10h-12h) and Caps Lock (VK 14h) alone are not keys
-    movzx eax, rec.Event.wVirtualKeyCode
-    cmp eax, 10h
-    jb keyEventReady
-    cmp eax, 12h
-    jbe nextEvent
-    cmp eax, 14h
-    je nextEvent
-keyEventReady:
-    mov al, rec.Event.uChar.AsciiChar
-    mov ah, BYTE PTR rec.Event.wVirtualScanCode
+    invoke KeyFromRecord, ADDR rec
+    test eax, eax
+    jz nextEvent
     ret
 noKeyEvent:
     xor eax, eax
     ret
 ReadKeyEvent ENDP
+
+; PeekKeyEvent - take one key press if one is waiting, without blocking
+; in:  none
+; out: EAX = 0 no key waiting; else bit 16 set, AL = ASCII code, AH = scan code
+; clobbers: eax, ecx, edx, flags
+PeekKeyEvent PROC USES ebx
+    LOCAL rec:INPUT_RECORD, count:DWORD
+    ; ReadConsoleInput blocks on an empty buffer, so look at the event count first.
+    ; Non-key events in front are consumed, or a pending focus event would hide later keys.
+    invoke GetStdHandle, STD_INPUT_HANDLE
+    mov ebx, eax
+peekNext:
+    invoke GetNumberOfConsoleInputEvents, ebx, ADDR count
+    test eax, eax
+    jz noKeyWaiting
+    cmp count, 0
+    je noKeyWaiting
+    invoke ReadConsoleInput, ebx, ADDR rec, 1, ADDR count
+    test eax, eax
+    jz noKeyWaiting
+    invoke KeyFromRecord, ADDR rec
+    test eax, eax
+    jz peekNext
+    ret
+noKeyWaiting:
+    xor eax, eax
+    ret
+PeekKeyEvent ENDP
 
 ; ReadCommand - read one key via ReadKeyEvent and map it to a CMD_* code
 ; in:  none
