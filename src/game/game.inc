@@ -33,15 +33,28 @@ countValid:
     ret
 InitializeGame ENDP
 
-; AdvanceTurn - pass the turn to the next player
+; Next seat in 4P, indexed by the current seat. Seats are top, bottom, left, right,
+; so clockwise on screen is P2 (bottom) -> P3 (left) -> P1 (top) -> P4 (right) -> P2.
+.data
+    nextSeat4P      DWORD PLAYER_FOUR, PLAYER_THREE, PLAYER_ONE, PLAYER_TWO
+.code
+
+; AdvanceTurn - pass the turn to the next player (2P alternates, 4P goes clockwise)
 ; in:  pGame
 ; out: none
 ; clobbers: eax, edx, flags
 AdvanceTurn PROC, pGame:PTR GameState
-    ; (current + 1) mod playerCount, done as increment-and-wrap instead of div:
-    ; no EDX setup and no divide-by-zero if playerCount is 0
     mov edx, pGame
     mov eax, [edx].GameState.currentPlayer
+    cmp [edx].GameState.playerCount, PLAYERS_4P
+    jne nextInOrder
+    cmp eax, PLAYERS_4P
+    jae nextInOrder
+    mov eax, nextSeat4P[eax*TYPE DWORD]
+    jmp turnChosen
+nextInOrder:
+    ; (current + 1) mod playerCount, done as increment-and-wrap instead of div:
+    ; no EDX setup and no divide-by-zero if playerCount is 0
     inc eax
     cmp eax, [edx].GameState.playerCount
     jb turnChosen
