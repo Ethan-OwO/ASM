@@ -91,8 +91,8 @@ SelectionState ENDS
 | `src/rules/path.inc` | Pathfinding | `HasPathToGoal`（BFS） |
 | `src/rules/rules.inc` | Rules | `BuildLegalMoves`、`ValidateMove`、`CheckWallGeometry`、`ValidateWall` |
 | `src/game/game.inc` | GameManager | `InitializeGame`、`ApplyAction`（驗證 → 提交 → 判勝 / 換手）、`AdvanceTurn` |
-| `src/ui/input.inc` | Input | `ResetSelection`、`ReadCommand`、`UpdateSelection`、`ReadLocalAction`（按鍵 → `GameAction`，`Esc` 觸發暫停） |
-| `src/ui/render.inc` | Renderer | 版面、座標換算、畫棋盤 / 牆 / 棋子 / 側欄、`DrawMoveHints`、`DrawMoveCursor`、`DrawWallPreview`、`DrawSelection`、`DrawBoardSelection`、`DrawActionMessage` |
+| `src/ui/input.inc` | Input | `ResetSelection`、`ReadKeyEvent`（不用 Irvine `ReadChar`：它每次輪詢都清空輸入緩衝，快速連按會掉鍵）、`ReadCommand`、`UpdateSelection`、`ReadLocalAction`（按鍵 → `GameAction`，`Esc` 觸發暫停） |
+| `src/ui/render.inc` | Renderer | 版面、座標換算、畫棋盤 / 牆 / 棋子 / 側欄、`DrawMoveHints`、`DrawMoveCursor`、`DrawWallPreview`、`DrawSelection`、`DrawBoardSelection`、`DrawActionMessage`、`IsBoardVisible`、`FitsWindow` |
 | `src/ui/menu.inc` | Menu | `ShowMainMenu`、`ShowPauseMenu`、`ShowGameOverMenu` |
 | `src/app/match.inc` | Match | `RunMatch` 主迴圈（含新局、結束選單、錯誤訊息提示）、`GetNextAction` 依來源分派 |
 | `tests/path_tests.inc` | BFS 自測 | `TestPaths` 驗證四個目標邊與候選牆，先於 `board_tests.inc` 引入 |
@@ -184,7 +184,7 @@ flowchart TD
 | `InitializeGame` | `pGame, playerCount` | `RESULT_OK` / `ERR_BAD_PLAYER_COUNT` |
 | `ApplyAction` | `pGame, pAction` | `RESULT_OK` / Rules 錯誤碼 / `ERR_BAD_ACTION` / `ERR_GAME_OVER` |
 | `AdvanceTurn` | `pGame` | 無 |
-| `ReadLocalAction` | `pGame, pAction` | 無，寫入 `pAction` |
+| `ReadLocalAction` | `pGame, pAction`（進入時為被拒的動作或 `ACTION_NONE`） | 無，寫入 `pAction` |
 | `ShowPauseMenu` | 無 | `EAX = CMD_NEW_GAME / CMD_MAIN_MENU / CMD_QUIT / CMD_CANCEL` |
 | `ShowGameOverMenu` | `winnerId` | `EAX = CMD_NEW_GAME / CMD_MAIN_MENU / CMD_QUIT` |
 | `DrawBoardSelection` | `pGame, pSel` | 無（重畫盤面與選取預覽） |
@@ -193,12 +193,14 @@ flowchart TD
 
 `ShowMainMenu` 接受 `1`、`2`、`Q` 或 `Esc`，忽略未開放的 `3`。`RunMatch` 將 `MODE_LOCAL_2P`、`MODE_LOCAL_4P` 對應到 `PLAYERS_2P`、`PLAYERS_4P`。暫停和結算的 `N` 都沿用這次選擇，呼叫 `InitializeGame` 重設所有座位、庫存、兩張牆表、回合及勝者。`M` 返回主選單重選。
 
-兩種模式都由 `GetNextAction` 呼叫 `ReadLocalAction`，每回合以當前棋子重設游標。`ApplyAction` 拒絕時保留原局並提示同一位玩家。成功後由 `AdvanceTurn` 換手，若移動抵達目標邊則保留當前玩家，直接進入 `ShowGameOverMenu`。勝後再送動作會得到 `ERR_GAME_OVER`。
+兩種模式都由 `GetNextAction` 呼叫 `ReadLocalAction`，每回合以當前棋子重設游標。`ApplyAction` 拒絕時保留原局並提示同一位玩家；`RunMatch` 把被拒的動作留在 `pAction` 傳回，若是放牆就直接回到放牆模式、停在同一個錨點與方向。成功或新局時 `pAction` 先設為 `ACTION_NONE`。成功後由 `AdvanceTurn` 換手，若移動抵達目標邊則保留當前玩家，直接進入 `ShowGameOverMenu`。勝後再送動作會得到 `ERR_GAME_OVER`。
 
 ### 本機畫面
 
 - `DrawBoardRow` 的上、下邊為紅、藍，四人局才加上左黃、右紫。四角優先採用上、下邊色。
 - `DrawPlayers` 和 `DrawStatus` 依 `playerCount` 繪製。側欄每人一行，方向取自 `goalSideTable`。`DrawWalls` 依 `wallOwner` 取色。側欄與結算共用 `DrawPlayerBanner`。
+- 可走提示只在移動模式由 `DrawSelection` 畫出，放牆模式不顯示。
+- 視窗太小時 `DrawBoard` 清畫面後只印提示，`IsBoardVisible` 回傳 0；`ReadLocalAction` 此時不接受遊戲按鍵，任一鍵重畫（放大視窗後即恢復），`Esc` 回主選單。棋盤畫著時，每次按鍵前先用 `FitsWindow` 重查視窗大小；視窗剛被縮小時，這一鍵不生效，只重畫成提示。
 - 小版面以變色保留游標下的棋子或 `[]`。非法預覽以紅色標示，已放的牆優先顯示，左側與上方另標出錨點和方向。
 
 ## 5. 操作（Phase 5–6）
@@ -213,13 +215,13 @@ flowchart TD
 
 | 階段 | 內容 | 狀態 |
 |---|---|---|
-| 2 | 資料結構、棋盤查詢、靜態預覽、自測 | 已寫，未在 Windows 驗證 |
-| 3 | 移動、跳躍、換手、判勝 | 已實作，待 Windows 驗收 |
-| 4A | BFS 與候選牆路徑檢查 | 已整合至 `RunBoardTests`，待 Windows 驗收 |
-| 4B | 放牆幾何與正式提交 | 幾何檢查與 `ApplyAction` 已實作，待 Windows 驗收 |
-| 5 | 鍵盤、預覽、提示與錯誤回饋 | 已實作，待 rebase 後 Windows 複驗 |
-| 6 | 選單、暫停、重開、結束畫面 | 已實作，待 rebase 後 Windows 複驗 |
-| 4P | 本機四人與模式切換 | 已實作，待 Windows 驗收 |
+| 2 | 資料結構、棋盤查詢、靜態預覽、自測 | Windows 自測通過 |
+| 3 | 移動、跳躍、換手、判勝 | Windows 自測通過 |
+| 4A | BFS 與候選牆路徑檢查 | Windows 自測通過（B01–B16） |
+| 4B | 放牆幾何與正式提交 | Windows 自測通過 |
+| 5 | 鍵盤、預覽、提示與錯誤回饋 | Windows 已實玩移動、放牆、錯誤訊息；介面驗收表其餘項目待驗 |
+| 6 | 選單、暫停、重開、結束畫面 | Windows 已實玩選單、暫停、離開；重開與結束畫面待驗 |
+| 4P | 本機四人與模式切換 | Windows 自測通過、可開局；四人實玩待驗 |
 
 ## 7. 連線版預留接口
 

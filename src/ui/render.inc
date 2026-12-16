@@ -46,7 +46,7 @@
     moveKeys        BYTE "WASD  Select    Enter  Confirm",0
     wallKeys        BYTE "F     Wall      R      Rotate",0
     cancelKeys      BYTE "Esc   Cancel / Pause",0
-    noViewText      BYTE "Console too small or unavailable. Enlarge and restart.",0
+    noViewText      BYTE "Console too small. Enlarge the window and press any key (Esc: menu).",0
     errIllegalMove  BYTE "Illegal move: pick a green [ ] cell.",0
     errNoWalls      BYTE "No walls remaining.",0
     errWallOccupied BYTE "Invalid wall: anchor is already occupied.",0
@@ -525,7 +525,7 @@ previewDone:
     ret
 DrawWallPreview ENDP
 
-; DrawSelection - overlay the move cursor or wall preview on the board and its hints
+; DrawSelection - draw move hints and cursor, or the wall preview (no hints in wall mode)
 ; in:  pGame (read only), pSel (SelectionState; may be NULL)
 ; out: none
 ; clobbers: eax, ecx, edx, flags
@@ -543,6 +543,7 @@ DrawSelection PROC USES edi, pGame:PTR GameState, pSel:PTR SelectionState
     mov eax, pSel
     cmp [eax].SelectionState.selMode, SEL_WALL
     je showWallPreview
+    invoke DrawMoveHints, pGame
     invoke DrawMoveCursor, pGame, pSel
     jmp finishSelection
 showWallPreview:
@@ -613,7 +614,7 @@ showStock:
     ret
 DrawStatus ENDP
 
-; DrawBoard - clear the screen and draw the board, walls, move hints, pawns and panel
+; DrawBoard - clear the screen and draw the board, walls, pawns and panel (hints: DrawSelection)
 ; in:  pGame (read only)
 ; out: none
 ; clobbers: eax, ecx, edx, flags
@@ -622,6 +623,10 @@ DrawBoard PROC USES esi edi, pGame:PTR GameState
     call ChooseLayout
     test eax, eax
     jnz viewReady
+    ; clear first so the message never lands after old output or scrolls on each key
+    mov eax, COLOR_TEXT
+    call SetTextColor
+    call Clrscr
     mov edx, OFFSET noViewText
     call WriteString
     call Crlf
@@ -642,7 +647,6 @@ drawNextRow:
     cmp esi, BOARD_ROWS
     jb drawNextRow
     invoke DrawWalls, pGame
-    invoke DrawMoveHints, pGame
     invoke DrawPlayers, pGame
     invoke DrawStatus, pGame
     invoke PositionAt, 0, footerY
@@ -650,6 +654,24 @@ drawNextRow:
     call SetTextColor
     ret
 DrawBoard ENDP
+
+; IsBoardVisible - 1 if the last DrawBoard found a large enough console
+; in:  none
+; out: EAX = 1 board drawn, 0 console too small or unavailable
+; clobbers: eax
+IsBoardVisible PROC
+    mov eax, layoutReady
+    ret
+IsBoardVisible ENDP
+
+; FitsWindow - check the current window size again (the last draw may be out of date)
+; in:  none
+; out: EAX = 1 the board still fits, 0 too small (the next DrawBoard shows the message)
+; clobbers: eax, ecx, edx, flags
+FitsWindow PROC
+    call ChooseLayout
+    ret
+FitsWindow ENDP
 
 ; DrawBoardSelection - redraw the full board and overlay the active selection state
 ; in:  pGame (read only), pSel (SelectionState; may be NULL)

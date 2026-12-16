@@ -205,6 +205,9 @@ InitializeGame     PROTO, pGame:PTR GameState, playerCount:DWORD
 DrawBoard          PROTO, pGame:PTR GameState
 DrawSelection      PROTO, pGame:PTR GameState, pSel:PTR SelectionState
 DrawBoardSelection PROTO, pGame:PTR GameState, pSel:PTR SelectionState
+IsBoardVisible     PROTO
+ReadKeyEvent       PROTO
+FitsWindow         PROTO
 ShowMainMenu       PROTO
 ShowPauseMenu      PROTO
 RunMatch           PROTO, mode:DWORD

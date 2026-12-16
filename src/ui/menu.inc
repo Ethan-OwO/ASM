@@ -25,7 +25,7 @@ ShowMainMenu PROC
     invoke PrintAt, MENU_X, MENU_Y + 4, COLOR_MUTED, ADDR menuOnline
     invoke PrintAt, MENU_X, MENU_Y + 6, COLOR_TEXT, ADDR menuQuit
 readMenuKey:
-    call ReadChar
+    call ReadKeyEvent
     cmp al, '1'
     je pickLocal2
     cmp al, '2'

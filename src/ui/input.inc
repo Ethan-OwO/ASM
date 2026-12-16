@@ -36,12 +36,49 @@ resetSelDone:
     ret
 ResetSelection ENDP
 
-; ReadCommand - read one key via ReadChar and map it to a CMD_* code
+; ReadKeyEvent - wait for the next key press; keys typed meanwhile stay queued
+; in:  none
+; out: AL = ASCII code (0 for arrows and other special keys), AH = scan code
+; clobbers: eax, ecx, edx, flags
+ReadKeyEvent PROC USES ebx
+    LOCAL rec:INPUT_RECORD, count:DWORD
+    ; Irvine ReadChar flushes the input buffer on every poll, so a key that arrives
+    ; during a poll is lost. ReadConsoleInput takes one event at a time instead.
+    invoke GetStdHandle, STD_INPUT_HANDLE
+    mov ebx, eax
+nextEvent:
+    invoke ReadConsoleInput, ebx, ADDR rec, 1, ADDR count
+    test eax, eax
+    jz noKeyEvent
+    cmp count, 0
+    je nextEvent
+    cmp rec.EventType, KEY_EVENT
+    jne nextEvent
+    cmp rec.Event.bKeyDown, 0
+    je nextEvent
+    ; Shift, Ctrl, Alt (VK 10h-12h) and Caps Lock (VK 14h) alone are not keys
+    movzx eax, rec.Event.wVirtualKeyCode
+    cmp eax, 10h
+    jb keyEventReady
+    cmp eax, 12h
+    jbe nextEvent
+    cmp eax, 14h
+    je nextEvent
+keyEventReady:
+    mov al, rec.Event.uChar.AsciiChar
+    mov ah, BYTE PTR rec.Event.wVirtualScanCode
+    ret
+noKeyEvent:
+    xor eax, eax
+    ret
+ReadKeyEvent ENDP
+
+; ReadCommand - read one key via ReadKeyEvent and map it to a CMD_* code
 ; in:  none
 ; out: EAX = CMD_NONE or CMD_UP..CMD_QUIT
-; clobbers: eax, flags
+; clobbers: eax, ecx, edx, flags
 ReadCommand PROC
-    call ReadChar
+    call ReadKeyEvent
     test al, al
     jz checkScanCode
     cmp al, 0E0h
@@ -246,7 +283,8 @@ noSelectionChange:
 UpdateSelection ENDP
 
 ; ReadLocalAction - let the current player pick an action with the keyboard
-; in:  pGame (read only; currentPlayer is the one to move), pAction (output)
+; in:  pGame (read only; currentPlayer is the one to move),
+;      pAction (in: the rejected previous action or ACTION_NONE; out: next action)
 ; out: none; fills pAction
 ; clobbers: eax, ecx, edx, flags
 ReadLocalAction PROC USES ebx esi edi, pGame:PTR GameState, pAction:PTR GameAction
@@ -256,11 +294,43 @@ ReadLocalAction PROC USES ebx esi edi, pGame:PTR GameState, pAction:PTR GameActi
     mov edi, pAction
     mov ecx, [esi].GameState.currentPlayer
     invoke ResetSelection, esi, ecx, ADDR sel
+
+    ; a rejected wall reopens wall mode on the same anchor and orientation
+    cmp [edi].GameAction.actKind, ACTION_WALL
+    jne selectionReady
+    invoke IsInsideAnchor, [edi].GameAction.actRow, [edi].GameAction.actCol
+    test eax, eax
+    jz selectionReady
+    mov sel.selMode, SEL_WALL
+    mov eax, [edi].GameAction.actRow
+    mov sel.selRow, eax
+    mov eax, [edi].GameAction.actCol
+    mov sel.selCol, eax
+    mov eax, [edi].GameAction.actWall
+    mov sel.selWall, eax
+selectionReady:
     invoke DrawSelection, esi, ADDR sel
 
 readActionLoop:
     call ReadCommand
     mov ebx, eax
+    ; while the console is too small the board is hidden: ignore game keys,
+    ; redraw on any key so play resumes once the window is enlarged, Esc returns to the menu
+    invoke IsBoardVisible
+    test eax, eax
+    jz boardHidden
+    ; the window may have shrunk since the last draw: show the message and drop this key
+    invoke FitsWindow
+    test eax, eax
+    jnz boardVisible
+    invoke DrawBoardSelection, esi, ADDR sel
+    jmp readActionLoop
+boardHidden:
+    cmp ebx, CMD_CANCEL
+    je quitSelection
+    invoke DrawBoardSelection, esi, ADDR sel
+    jmp readActionLoop
+boardVisible:
     cmp ebx, CMD_CONFIRM
     je confirmSelection
 
