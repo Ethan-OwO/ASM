@@ -84,7 +84,7 @@ docs/                 架構規格與測試案例
   [PASS] 4P setup  [PASS] Crowd jumps  [PASS] Actions  [PASS] 4P walls
 ```
 
-測試結果只認 Windows 實機。規則驗收案例與紀錄表見 [docs/TESTING.md](docs/TESTING.md)。
+測試結果只認 Windows 實機。規則驗收案例見 [docs/TESTING.md](docs/TESTING.md)，實測結果寫在 PR 說明。
 
 ## 參與開發
 

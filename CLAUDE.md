@@ -58,7 +58,7 @@ tests/board_tests.inc 自測入口（RUN_BOARD_TESTS）
 ## 測試
 
 - `src/config.inc` 設 `RUN_BOARD_TESTS EQU 1`，`main.exe` 啟動後會印出 16 組 `[PASS]/[FAIL]`，按任意鍵後進主選單。
-- 規則案例與結果紀錄在 `docs/TESTING.md`，新增規則時順便補案例。
+- 規則與介面驗收案例在 `docs/TESTING.md`，新增規則時順便補案例。實測結果寫在 PR 說明。
 
 ## Git
 

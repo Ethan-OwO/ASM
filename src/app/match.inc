@@ -11,7 +11,7 @@
 
 .code
 ; GetNextAction - get the next action from the current player's source
-; in:  pGame (read only), pAction (output)
+; in:  pGame (read only), pAction (in: the rejected previous action or ACTION_NONE; out: next action)
 ; out: none; fills pAction
 ; clobbers: eax, ecx, edx, flags
 GetNextAction PROC, pGame:PTR GameState, pAction:PTR GameAction
@@ -60,7 +60,12 @@ startNewGame:
 matchLoop:
     invoke DrawBoard, ADDR gameData
     cmp lastError, RESULT_OK
-    je askAction
+    jne showActionError
+    ; nothing was rejected: the next player starts from a fresh selection
+    mov action.actKind, ACTION_NONE
+    jmp askAction
+showActionError:
+    ; action still holds the rejected try, so a rejected wall can be reopened in place
     invoke DrawActionMessage, lastError
 askAction:
     invoke GetNextAction, ADDR gameData, ADDR action

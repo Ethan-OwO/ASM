@@ -246,7 +246,8 @@ noSelectionChange:
 UpdateSelection ENDP
 
 ; ReadLocalAction - let the current player pick an action with the keyboard
-; in:  pGame (read only; currentPlayer is the one to move), pAction (output)
+; in:  pGame (read only; currentPlayer is the one to move),
+;      pAction (in: the rejected previous action or ACTION_NONE; out: next action)
 ; out: none; fills pAction
 ; clobbers: eax, ecx, edx, flags
 ReadLocalAction PROC USES ebx esi edi, pGame:PTR GameState, pAction:PTR GameAction
@@ -256,11 +257,36 @@ ReadLocalAction PROC USES ebx esi edi, pGame:PTR GameState, pAction:PTR GameActi
     mov edi, pAction
     mov ecx, [esi].GameState.currentPlayer
     invoke ResetSelection, esi, ecx, ADDR sel
+
+    ; a rejected wall reopens wall mode on the same anchor and orientation
+    cmp [edi].GameAction.actKind, ACTION_WALL
+    jne selectionReady
+    invoke IsInsideAnchor, [edi].GameAction.actRow, [edi].GameAction.actCol
+    test eax, eax
+    jz selectionReady
+    mov sel.selMode, SEL_WALL
+    mov eax, [edi].GameAction.actRow
+    mov sel.selRow, eax
+    mov eax, [edi].GameAction.actCol
+    mov sel.selCol, eax
+    mov eax, [edi].GameAction.actWall
+    mov sel.selWall, eax
+selectionReady:
     invoke DrawSelection, esi, ADDR sel
 
 readActionLoop:
     call ReadCommand
     mov ebx, eax
+    ; while the console is too small the board is hidden: ignore game keys,
+    ; redraw on any key so play resumes once the window is enlarged, Esc returns to the menu
+    invoke IsBoardVisible
+    test eax, eax
+    jnz boardVisible
+    cmp ebx, CMD_CANCEL
+    je quitSelection
+    invoke DrawBoardSelection, esi, ADDR sel
+    jmp readActionLoop
+boardVisible:
     cmp ebx, CMD_CONFIRM
     je confirmSelection
 
