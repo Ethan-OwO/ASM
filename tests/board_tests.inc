@@ -687,7 +687,7 @@ TestWalls ENDP
     roundText     BYTE "4P walls",0
     winsText      BYTE "4P wins",0
     restartText   BYTE "Restart",0
-    roundOrder    DWORD PLAYER_TWO, PLAYER_THREE, PLAYER_FOUR, PLAYER_ONE
+    roundOrder    DWORD PLAYER_TWO, PLAYER_THREE, PLAYER_ONE, PLAYER_FOUR
     ; One step from each goal, away from the starting pawns.
     beforeGoal    DWORD 7 * BOARD_COLS + 1, BOARD_COLS + 1, BOARD_COLS + 7, BOARD_COLS + 1
     winningCell   DWORD P1_GOAL_ROW * BOARD_COLS + 1, P2_GOAL_ROW * BOARD_COLS + 1, BOARD_COLS + 8, BOARD_COLS
@@ -744,7 +744,7 @@ checkFourStocks:
     test eax, eax
     jnz fourFailed
 
-    ; T31: check the full cycle, including the wrap from P4 to P1.
+    ; T31: check the full clockwise cycle, including the wrap from P4 back to P2.
     xor edi, edi
 checkTurn:
     mov eax, roundOrder[edi*TYPE DWORD]
