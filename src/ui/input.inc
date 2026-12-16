@@ -123,12 +123,12 @@ noKeyWaiting:
     ret
 PeekKeyEvent ENDP
 
-; ReadCommand - read one key via ReadKeyEvent and map it to a CMD_* code
-; in:  none
+; CommandFromKey - map a key from ReadKeyEvent or PeekKeyEvent to a CMD_* code
+; in:  keyCode (AL = ASCII code, AH = scan code)
 ; out: EAX = CMD_NONE or CMD_UP..CMD_QUIT
-; clobbers: eax, ecx, edx, flags
-ReadCommand PROC
-    call ReadKeyEvent
+; clobbers: eax, flags
+CommandFromKey PROC, keyCode:DWORD
+    mov eax, keyCode
     test al, al
     jz checkScanCode
     cmp al, 0E0h
@@ -212,7 +212,54 @@ cmdMainMenu:
 cmdQuit:
     mov eax, CMD_QUIT
     ret
+CommandFromKey ENDP
+
+; ReadCommand - read one key via ReadKeyEvent and map it to a CMD_* code
+; in:  none
+; out: EAX = CMD_NONE or CMD_UP..CMD_QUIT
+; clobbers: eax, ecx, edx, flags
+ReadCommand PROC
+    call ReadKeyEvent
+    invoke CommandFromKey, eax
+    ret
 ReadCommand ENDP
+
+; ReadTurnCommand - ReadCommand for your own turn; online it also watches the connection
+; in:  none
+; out: EAX = CMD_NONE..CMD_QUIT, or CMD_NET_CLOSED with netCloseReason set
+; clobbers: eax, ecx, edx, flags
+ReadTurnCommand PROC
+    LOCAL message[NET_MSG_LEN]:BYTE
+    cmp netSeat, NO_PLAYER
+    jne watchTurn
+    call ReadCommand
+    ret
+watchTurn:
+    ; without this, a player who left during your turn is only noticed when your move
+    ; fails to send. Nothing else should arrive now: only the player on turn sends.
+    invoke NetPollMessage, ADDR message, NET_POLL_MS
+    cmp eax, NET_POLL_CLOSED
+    je turnLost
+    cmp eax, NET_POLL_MESSAGE
+    je turnMessage
+    call PeekKeyEvent
+    test eax, eax
+    jz watchTurn
+    invoke CommandFromKey, eax
+    ret
+turnMessage:
+    mov netCloseReason, NETR_PEER_LEFT
+    cmp message[0], 'Q'
+    je turnEnded
+    mov netCloseReason, NETR_DESYNC
+    jmp turnEnded
+turnLost:
+    mov netCloseReason, NETR_LOST
+turnEnded:
+    mov eax, CMD_NET_CLOSED
+    ret
+ReadTurnCommand ENDP
+
 
 ; UpdateSelection - update cursor, mode or wall orientation for a command
 ; in:  pSel (SelectionState), command (CMD_*)
@@ -335,7 +382,7 @@ UpdateSelection ENDP
 ; ReadLocalAction - let the current player pick an action with the keyboard
 ; in:  pGame (read only; currentPlayer is the one to move),
 ;      pAction (in: the rejected previous action or ACTION_NONE; out: next action)
-; out: none; fills pAction
+; out: none; fills pAction (ACTION_NET_CLOSED if an online connection ends meanwhile)
 ; clobbers: eax, ecx, edx, flags
 ReadLocalAction PROC USES ebx esi edi, pGame:PTR GameState, pAction:PTR GameAction
     LOCAL sel:SelectionState
@@ -362,8 +409,10 @@ selectionReady:
     invoke DrawSelection, esi, ADDR sel
 
 readActionLoop:
-    call ReadCommand
+    call ReadTurnCommand
     mov ebx, eax
+    cmp ebx, CMD_NET_CLOSED
+    je netClosedSelection
     ; while the console is too small the board is hidden: ignore game keys,
     ; redraw on any key so play resumes once the window is enlarged, Esc returns to the menu
     invoke IsBoardVisible
@@ -433,5 +482,9 @@ quitSelection:
 
 exitAppSelection:
     mov [edi].GameAction.actKind, ACTION_EXIT_APP
+    ret
+
+netClosedSelection:
+    mov [edi].GameAction.actKind, ACTION_NET_CLOSED
     ret
 ReadLocalAction ENDP

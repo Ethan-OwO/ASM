@@ -91,8 +91,8 @@ SelectionState ENDS
 | `src/rules/path.inc` | Pathfinding | `HasPathToGoal`（BFS） |
 | `src/rules/rules.inc` | Rules | `BuildLegalMoves`、`ValidateMove`、`CheckWallGeometry`、`ValidateWall` |
 | `src/game/game.inc` | GameManager | `InitializeGame`、`ApplyAction`（驗證 → 提交 → 判勝 / 換手）、`AdvanceTurn` |
-| `src/net/net.inc` | Net | Winsock：`NetConnect`、`NetPollMessage`（select + 收滿 4 byte）、`NetSendBytes`、`NetSendAction`、`NetClose`、`NetLeave`；編解碼 `EncodeAction`、`DecodeMessage`。不碰畫面與規則 |
-| `src/ui/input.inc` | Input | `ResetSelection`、`ReadKeyEvent`（不用 Irvine `ReadChar`：它每次輪詢都清空輸入緩衝，快速連按會掉鍵）、`PeekKeyEvent`（不阻塞，等網路時用）、`ReadCommand`、`UpdateSelection`、`ReadLocalAction`（按鍵 → `GameAction`，`Esc` 觸發暫停） |
+| `src/net/net.inc` | Net | Winsock：`NetLoadWinsock`（執行期載入 ws2_32.dll）、`NetConnect`、`NetPollMessage`（select + 收滿 4 byte）、`NetSendBytes`、`NetSendAction`、`NetClose`、`NetLeave`；編解碼 `EncodeAction`、`DecodeMessage`。不碰畫面與規則 |
+| `src/ui/input.inc` | Input | `ResetSelection`、`ReadKeyEvent`（不用 Irvine `ReadChar`：它每次輪詢都清空輸入緩衝，快速連按會掉鍵）、`PeekKeyEvent`（不阻塞，等網路時用）、`CommandFromKey`、`ReadTurnCommand`（連線時邊等鍵盤邊看連線）、`ReadCommand`、`UpdateSelection`、`ReadLocalAction`（按鍵 → `GameAction`，`Esc` 觸發暫停） |
 | `src/ui/render.inc` | Renderer | 版面、座標換算、畫棋盤 / 牆 / 棋子 / 側欄、`DrawMoveHints`、`DrawMoveCursor`、`DrawWallPreview`、`DrawSelection`、`DrawBoardSelection`、`DrawActionMessage`、`IsBoardVisible`、`FitsWindow` |
 | `src/ui/menu.inc` | Menu | `ShowMainMenu`、`ShowPauseMenu`、`ShowGameOverMenu`（連線時不提供 N） |
 | `src/app/online.inc` | Online | `JoinOnlineGame`（人數、伺服器、房號、等 `S`）、`ReadRemoteAction`、`ShowNetworkEnd` |
@@ -262,13 +262,13 @@ Relay 只轉發剛好 3 個字元的行，保護固定長度的框架。開局�
 
 1. 主選單 `3` → `RunMatch(MODE_ONLINE)` → `JoinOnlineGame`：選人數、輸入伺服器（`host[:port]`，空白用 `NET_DEFAULT_HOST`）與房號 → `NetConnect` → 送 `JOIN` → `WaitForStart` 等 `S`，期間 `Esc` 取消。
 2. 收到 `S<座位><人數>`：`netSeat` = 座位，`playerSource` 自己 `SOURCE_LOCAL`、其他 `SOURCE_REMOTE`，`InitializeGame`。
-3. 輪到遠端座位時 `GetNextAction` → `ReadRemoteAction`：迴圈「`select` 最多等 50 ms → 收資料 → `PeekKeyEvent` 看有沒有 `Esc`」。用 `select` 而不是直接 `recv`，因為阻塞的 `recv` 會讓程式卡住，無法按 `Esc`，也發現不了斷線。等待時按的其他鍵直接丟掉，不會漏到自己的回合。
+3. 輪到遠端座位時 `GetNextAction` → `ReadRemoteAction`：迴圈「`select` 最多等 50 ms → 收資料 → `PeekKeyEvent` 看有沒有 `Esc`」。用 `select` 而不是直接 `recv`，因為阻塞的 `recv` 會讓程式卡住，無法按 `Esc`，也發現不了斷線。等待時按的其他鍵直接丟掉，不會漏到自己的回合。自己的回合也一樣輪詢（`ReadTurnCommand`）：此時不該收到任何訊息，收到 `Q`、斷線或其他內容就立刻結束，不必等到這步送不出去才發現。
 4. 收到 `M/H/V` → `DecodeMessage`（只檢查語法）→ `ApplyAction`（檢查合法性）。收到 `Q`、`recv` 回 0 或錯誤、或動作被拒 → `ACTION_NET_CLOSED`，`netCloseReason` 記原因，畫面提示後回主選單。
 5. 有人獲勝時先 `NetClose` 釋放房間（`netSeat` 保留給結束選單用），結束選單只有 `M` / `Q`。離開對局一律走 `NetLeave`：還連著就送 `Q__`，再關連線並清 `netSeat`。
 
 ### Winsock
 
-`net.inc` 以 `INCLUDELIB ws2_32.lib` 連結，直接 `INVOKE` stdcall 的 `WSAStartup`、`gethostbyname`、`socket`、`connect`、`send`、`recv`、`select`、`closesocket`。`make.bat` 不用改：`INCLUDELIB` 會把 `ws2_32.lib` 寫進 `.obj` 的預設程式庫清單，LINK 從 `LIB` 路徑找到它。
+課程工具包（`C:\masm611`）沒有 `ws2_32.lib`，用 `INCLUDELIB ws2_32.lib` 的話 `make.bat` 的 LINK 會失敗（LNK1104）。所以 `NetLoadWinsock` 在第一次連線時用 `LoadLibraryA("ws2_32.dll")` 載入，再用 `GetProcAddress` 依序取得 `WSAStartup`、`gethostbyname`、`socket`、`connect`、`send`、`recv`、`select`、`closesocket` 的位址，存進以 `TYPEDEF PROTO` 宣告型別的函式指標（`wsStartup`、`wsSend`…）。`INVOKE` 一個「指向原型的指標」時 MASM 照樣檢查參數並產生 `call DWORD PTR [ptr]`，所以呼叫端寫法和一般 API 一樣。只需要 `kernel32.lib`，`make.bat` 不用改。
 
 - `sockaddr_in` 的 port 要 big-endian（網路位元組順序），x86 是 little-endian，所以 `xchg al, ah` 就是 `htons`。
 - `gethostbyname` 同時接受網域名稱與 `34.1.2.3` 這種位址，回傳的位址已經是網路位元組順序。
@@ -277,7 +277,6 @@ Relay 只轉發剛好 3 個字元的行，保護固定長度的框架。開局�
 ### 已知限制（v1）
 
 - 沒有斷線重連、沒有「再來一局」。
-- 自己的回合時 `ReadLocalAction` 阻塞在鍵盤上，對手此時離開要等你下完這步才會發現。
 - `connect` 是阻塞呼叫，伺服器不存在時要等 Windows 的連線逾時（約 20 秒）。
 
 ### 部署

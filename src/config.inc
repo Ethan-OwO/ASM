@@ -161,7 +161,7 @@ NET_POLL_MESSAGE    EQU 1       ; one 4-byte message copied out
 NET_POLL_CLOSED     EQU 2       ; connection closed or failed
 
 ; NetConnect results (RESULT_OK = connected)
-NETERR_WINSOCK      EQU 1       ; WSAStartup failed
+NETERR_WINSOCK      EQU 1       ; ws2_32.dll could not be loaded or WSAStartup failed
 NETERR_HOST         EQU 2       ; server name could not be resolved
 NETERR_CONNECT      EQU 3       ; socket or connect failed
 
@@ -217,6 +217,7 @@ CMD_CANCEL          EQU 8       ; Esc: cancel wall mode or pause/quit in move mo
 CMD_NEW_GAME        EQU 9       ; N: new game (pause / game-over screen)
 CMD_MAIN_MENU       EQU 10      ; M: main menu (pause / game-over screen)
 CMD_QUIT            EQU 11      ; Q: quit (pause / game-over screen)
+CMD_NET_CLOSED      EQU 12      ; online: the connection ended during your turn (netCloseReason)
 
 ; Fields use a sel prefix to avoid clashing with parameter names.
 SelectionState STRUCT

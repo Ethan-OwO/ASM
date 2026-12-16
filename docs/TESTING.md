@@ -135,7 +135,8 @@ python -m unittest discover server -v
 | 等待時按鍵 | 對方回合時按方向鍵、`Enter` | 不影響任何一邊；輪到自己時游標從自己的棋子開始 |
 | 暫停 | 等待時按 `Esc`，再按 `Esc` | 顯示 `M Leave match / Q Quit / Esc Resume`；繼續後照常收到對方動作 |
 | 離開 | 一方暫停按 `M` | 該方回主選單；另一方顯示 `A player left the match.`，按鍵回主選單 |
-| 斷線 | 對局中關掉 relay | 等待中的一方顯示 `Connection to the server lost.` |
+| 斷線 | 對局中關掉 relay | 等待中的一方與正在思考的一方都在約 1 秒內顯示 `Connection to the server lost.` |
+| 自己回合時對方離開 | 輪到 A 時，B 在等待中按 `Esc`、`M` | A 不必先下棋，立刻顯示 `A player left the match.` |
 | 勝負 | 一方走到終點 | 兩邊同時顯示同一位勝者，選單只有 `M`、`Q` |
 | 大廳錯誤 | 房號輸入 `a-b`；伺服器輸入 `127.0.0.1:0`；第三人加入已開局的房間；人數不同的房間 | 分別提示房號格式、port 錯誤、房間已在對戰、人數不符 |
 | 取消 | 等待配對時按 `Esc` | 回主選單，relay 釋放該座位 |

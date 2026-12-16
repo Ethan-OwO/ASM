@@ -1,28 +1,55 @@
 ; Net: the TCP connection to the relay, 4-byte message framing and the GameAction codec.
 ; Knows Winsock, not the screen or the rules: the codec only checks message syntax,
 ; and ApplyAction decides whether a received move or wall is legal.
-INCLUDELIB ws2_32.lib
 
-; Winsock 2 (ws2_32.dll, stdcall). Parameters are given by type only, because
-; C names such as "name", "type" and "addr" are MASM reserved words.
-WSAStartup      PROTO, :DWORD, :PTR BYTE
-socket          PROTO, :DWORD, :DWORD, :DWORD
-connect         PROTO, :DWORD, :PTR NetAddress, :DWORD
-send            PROTO, :DWORD, :PTR BYTE, :DWORD, :DWORD
-recv            PROTO, :DWORD, :PTR BYTE, :DWORD, :DWORD
-select          PROTO, :DWORD, :PTR NetSocketSet, :PTR NetSocketSet, :PTR NetSocketSet, :PTR NetTimeout
-closesocket     PROTO, :DWORD
-gethostbyname   PROTO, :PTR BYTE
+; Winsock 2 lives in ws2_32.dll. It is loaded at run time with LoadLibraryA/GetProcAddress,
+; because the course toolkit has no ws2_32.lib: with INCLUDELIB the link step of make.bat fails.
+; Each function is then called through a pointer typed with its prototype, so INVOKE still
+; checks the arguments. Parameters are given by type only: C names such as "name", "type"
+; and "addr" are MASM reserved words.
+IFNDEF LoadLibraryA
+    LoadLibraryA PROTO, :PTR BYTE
+ENDIF
+IFNDEF GetProcAddress
+    GetProcAddress PROTO, :DWORD, :PTR BYTE
+ENDIF
+
+WsStartupProc   TYPEDEF PROTO :DWORD, :PTR BYTE
+WsHostProc      TYPEDEF PROTO :PTR BYTE
+WsSocketProc    TYPEDEF PROTO :DWORD, :DWORD, :DWORD
+WsConnectProc   TYPEDEF PROTO :DWORD, :PTR NetAddress, :DWORD
+WsTransferProc  TYPEDEF PROTO :DWORD, :PTR BYTE, :DWORD, :DWORD
+WsSelectProc    TYPEDEF PROTO :DWORD, :PTR NetSocketSet, :PTR NetSocketSet, :PTR NetSocketSet, :PTR NetTimeout
+WsCloseProc     TYPEDEF PROTO :DWORD
+PWsStartup      TYPEDEF PTR WsStartupProc
+PWsHost         TYPEDEF PTR WsHostProc
+PWsSocket       TYPEDEF PTR WsSocketProc
+PWsConnect      TYPEDEF PTR WsConnectProc
+PWsTransfer     TYPEDEF PTR WsTransferProc
+PWsSelect       TYPEDEF PTR WsSelectProc
+PWsClose        TYPEDEF PTR WsCloseProc
 
 .data
     netSocket       DWORD INVALID_SOCKET
     netSeat         DWORD NO_PLAYER     ; your seat in the online game on screen; NO_PLAYER when local
     netCloseReason  DWORD NETR_NONE     ; why the last online game ended (NETR_*)
-    netStarted      DWORD 0             ; 1 after WSAStartup; it is never undone before exit
+    netStarted      DWORD 0             ; 1 after ws2_32.dll is loaded and WSAStartup succeeded
     netPending      DWORD 0             ; bytes of the next message already received
     netInBuffer     BYTE NET_MSG_LEN DUP(?)
     netQuitMessage  BYTE "Q__", 0Ah
     wsaInfo         BYTE WSADATA_SIZE DUP(?)
+    ws2DllName      BYTE "ws2_32.dll",0
+    ; export names and the pointers they fill, in the same order
+    wsNames         BYTE "WSAStartup",0, "gethostbyname",0, "socket",0, "connect",0
+                    BYTE "send",0, "recv",0, "select",0, "closesocket",0, 0
+    wsStartup       PWsStartup 0
+    wsHostByName    PWsHost 0
+    wsSocket        PWsSocket 0
+    wsConnect       PWsConnect 0
+    wsSend          PWsTransfer 0
+    wsRecv          PWsTransfer 0
+    wsSelect        PWsSelect 0
+    wsCloseSocket   PWsClose 0
 
 .code
 ; EncodeAction - write a move or wall as a 4-byte message (M40 / H34 / V34 + LF)
@@ -144,7 +171,7 @@ DecodeMessage ENDP
 NetClose PROC
     cmp netSocket, INVALID_SOCKET
     je closeDone
-    invoke closesocket, netSocket
+    invoke wsCloseSocket, netSocket
     mov netSocket, INVALID_SOCKET
 closeDone:
     mov netPending, 0
@@ -164,7 +191,7 @@ sendMore:
     jz sendDone
     cmp netSocket, INVALID_SOCKET
     je sendFailed
-    invoke send, netSocket, esi, ebx, 0
+    invoke wsSend, netSocket, esi, ebx, 0
     test eax, eax
     jle sendFailed                  ; SOCKET_ERROR is -1; 0 would loop forever
     add esi, eax
@@ -178,6 +205,48 @@ sendFailed:
     ret
 NetSendBytes ENDP
 
+; NetLoadWinsock - load ws2_32.dll, look up the functions and start Winsock (once)
+; in:  none
+; out: EAX = 1 ready, 0 the DLL, a function or WSAStartup failed
+; clobbers: eax, ecx, edx, flags
+NetLoadWinsock PROC USES ebx esi edi
+    cmp netStarted, 0
+    jne winsockLoaded
+    invoke LoadLibraryA, ADDR ws2DllName
+    test eax, eax
+    jz loadFailed
+    mov ebx, eax                    ; module handle
+    ; walk the zero-separated name list; the empty name at the end stops the loop
+    mov esi, OFFSET wsNames
+    mov edi, OFFSET wsStartup
+    cld
+nextExport:
+    cmp BYTE PTR [esi], 0
+    je exportsLoaded
+    invoke GetProcAddress, ebx, esi
+    test eax, eax
+    jz loadFailed
+    mov [edi], eax
+    add edi, TYPE DWORD
+skipName:
+    lodsb
+    test al, al
+    jnz skipName
+    jmp nextExport
+exportsLoaded:
+    ; WSAStartup returns 0 on success, an error code otherwise
+    invoke wsStartup, WINSOCK_VERSION, ADDR wsaInfo
+    test eax, eax
+    jnz loadFailed
+    mov netStarted, 1
+winsockLoaded:
+    mov eax, 1
+    ret
+loadFailed:
+    xor eax, eax
+    ret
+NetLoadWinsock ENDP
+
 ; NetConnect - resolve the server and open a TCP connection to it
 ; in:  pHost (zero-terminated name or dotted address), port (1..65535)
 ; out: EAX = RESULT_OK (netSocket open) or NETERR_WINSOCK / NETERR_HOST / NETERR_CONNECT
@@ -186,17 +255,12 @@ NetConnect PROC USES ebx, pHost:PTR BYTE, port:DWORD
     LOCAL server:NetAddress
 
     call NetClose
-    cmp netStarted, 0
-    jne winsockReady
-    ; WSAStartup returns 0 on success, an error code otherwise
-    invoke WSAStartup, WINSOCK_VERSION, ADDR wsaInfo
+    call NetLoadWinsock
     test eax, eax
-    jnz failWinsock
-    mov netStarted, 1
-winsockReady:
+    jz failWinsock
     ; gethostbyname takes names and dotted addresses alike and returns a hostent,
     ; whose h_addr_list is a NULL-terminated list of pointers to 4-byte IPv4 addresses
-    invoke gethostbyname, pHost
+    invoke wsHostByName, pHost
     test eax, eax
     jz failHost
     mov eax, [eax + HOSTENT_ADDR_LIST]
@@ -215,12 +279,12 @@ winsockReady:
     mov DWORD PTR [edx], 0
     mov DWORD PTR [edx + 4], 0
 
-    invoke socket, AF_INET, SOCK_STREAM, IPPROTO_TCP
+    invoke wsSocket, AF_INET, SOCK_STREAM, IPPROTO_TCP
     cmp eax, INVALID_SOCKET
     je failConnect
     mov ebx, eax
     ; blocking connect: returns 0 when the server accepted, SOCKET_ERROR otherwise
-    invoke connect, ebx, ADDR server, SIZEOF NetAddress
+    invoke wsConnect, ebx, ADDR server, SIZEOF NetAddress
     test eax, eax
     jnz failSocket
     mov netSocket, ebx
@@ -228,7 +292,7 @@ winsockReady:
     mov eax, RESULT_OK
     ret
 failSocket:
-    invoke closesocket, ebx
+    invoke wsCloseSocket, ebx
 failConnect:
     mov eax, NETERR_CONNECT
     ret
@@ -289,7 +353,7 @@ NetPollMessage PROC USES esi edi, pMsg:PTR BYTE, timeoutMs:DWORD
     mov waitTime.toSeconds, eax
     imul edx, edx, 1000
     mov waitTime.toMicros, edx
-    invoke select, 0, ADDR readSet, 0, 0, ADDR waitTime
+    invoke wsSelect, 0, ADDR readSet, 0, 0, ADDR waitTime
     cmp eax, SOCKET_ERROR
     je pollClosed
     test eax, eax
@@ -301,7 +365,7 @@ NetPollMessage PROC USES esi edi, pMsg:PTR BYTE, timeoutMs:DWORD
     sub ecx, netPending
     mov edx, OFFSET netInBuffer
     add edx, netPending
-    invoke recv, netSocket, edx, ecx, 0
+    invoke wsRecv, netSocket, edx, ecx, 0
     test eax, eax
     jle pollClosed                  ; 0 = closed by the relay, SOCKET_ERROR = failed
     add netPending, eax
