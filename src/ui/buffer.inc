@@ -21,6 +21,12 @@ ENDIF
 IFNDEF SetConsoleScreenBufferSize
 SetConsoleScreenBufferSize PROTO STDCALL, hOutput:HANDLE, newSize:COORD
 ENDIF
+IFNDEF GetEnvironmentVariableA
+GetEnvironmentVariableA PROTO STDCALL, pName:PTR BYTE, pValue:PTR BYTE, valueSize:DWORD
+ENDIF
+IFNDEF GetClassNameA
+GetClassNameA PROTO STDCALL, hWindow:DWORD, pName:PTR BYTE, nameSize:DWORD
+ENDIF
 IFNDEF SetConsoleWindowInfo
 SetConsoleWindowInfo PROTO STDCALL, hOutput:HANDLE, isAbsolute:DWORD, pWindow:PTR SMALL_RECT
 ENDIF
@@ -51,6 +57,8 @@ BLANK_CELL EQU (COLOR_TEXT SHL 16) + ' '
     savedCursor     CONSOLE_CURSOR_INFO <>
     savedTitle      BYTE CONSOLE_TITLE_MAX DUP(?)
     viewport        SMALL_RECT <>
+    vtText          BYTE VT_TEXT_MAX DUP(?)
+    windowClass     BYTE 32 DUP(?)
 .data
     inputHandle     HANDLE 0
     outputHandle    HANDLE 0
@@ -80,18 +88,18 @@ BLANK_CELL EQU (COLOR_TEXT SHL 16) + ' '
     kernelName      BYTE "kernel32.dll",0
     getInfoExName   BYTE "GetConsoleScreenBufferInfoEx",0
     setInfoExName   BYTE "SetConsoleScreenBufferInfoEx",0
-    ; Windows Terminal keeps its own palette and ignores the console API, so the same
-    ; change is also sent as VT sequences: OSC 4 sets an entry, OSC 104 resets it.
-    ; VT numbers colours in RGB bit order (1 red, 4 blue), the console in BGR order
-    ; (1 blue, 4 red): console green 2, red 4, blue 1, brown 6, magenta 5 are
-    ; VT 2, 1, 4, 3, 5.
-    boardColorSeq   BYTE 1Bh, "]4;2;rgb:40/40/40", 1Bh, 5Ch, 1Bh, "]4;1;rgb:64/28/28", 1Bh, 5Ch
-                    BYTE 1Bh, "]4;4;rgb:26/34/6e", 1Bh, 5Ch, 1Bh, "]4;3;rgb:5e/50/20", 1Bh, 5Ch
-                    BYTE 1Bh, "]4;5;rgb:54/2a/60", 1Bh, 5Ch
-    BOARD_COLOR_LEN EQU $ - boardColorSeq   ; SIZEOF counts only the first line
-    boardResetSeq   BYTE 1Bh, "]104;2", 1Bh, 5Ch, 1Bh, "]104;1", 1Bh, 5Ch, 1Bh, "]104;4", 1Bh, 5Ch
-                    BYTE 1Bh, "]104;3", 1Bh, 5Ch, 1Bh, "]104;5", 1Bh, 5Ch
-    BOARD_RESET_LEN EQU $ - boardResetSeq
+    ; Windows Terminal (and any terminal behind a pseudo console) draws the 16 console
+    ; colours from its own scheme and ignores the palette API. There the frame is sent
+    ; as VT text instead, with the board colours as 24-bit RGB (see WriteFrameBlockVT).
+    vtFrames        DWORD 0
+    vtLength        DWORD 0
+    ; COLORREF sent for a console colour in VT frames; -1 = the terminal's own colour
+    vtRgb           DWORD 16 DUP(-1)
+    ; console colour numbers are BGR (1 blue, 4 red), VT numbers RGB (1 red, 4 blue)
+    vtIndex         BYTE 0, 4, 2, 6, 1, 5, 3, 7
+    wtSessionName   BYTE "WT_SESSION",0
+    getWindowName   BYTE "GetConsoleWindow",0
+    ptyClassName    BYTE "PseudoConsoleWindow",0
 
 .code
 ; InitializeRenderer - save console settings, set the title and size, request resize events, hide the cursor
@@ -117,16 +125,29 @@ InitializeRenderer PROC
     invoke GetConsoleTitleA, ADDR savedTitle, SIZEOF savedTitle
     mov titleSaved, eax
     invoke SetWindowTitle, ADDR appTitle
+    call IsPseudoConsole
+    mov vtFrames, eax
+    test eax, eax
+    jz consolePalette
+    ; VT frames: send the board colours as RGB; the terminal's palette is left alone
+    xor ecx, ecx
+nextRgb:
+    mov edx, paletteSlots[ecx*TYPE DWORD]
+    mov eax, paletteColors[ecx*TYPE DWORD]
+    mov vtRgb[edx*TYPE DWORD], eax
+    inc ecx
+    cmp ecx, PALETTE_SLOTS
+    jb nextRgb
+    mov tileInk, COLOR_TILE
+    jmp paletteReady
+consolePalette:
     ; before FitConsoleWindow: setting the palette also rewrites the window rectangle
-    ; the API first: it saves the entry before the VT sequence (which conhost obeys too)
-    ; overwrites it, so the exit can put the original back
     invoke SetBoardPalette, 0
     test eax, eax
     jz paletteReady
     mov tileInk, COLOR_TILE
     mov paletteChanged, 1
 paletteReady:
-    invoke SendTerminalSequence, ADDR boardColorSeq, BOARD_COLOR_LEN
     call FitConsoleWindow
     ; If resize events are unavailable, the next key still checks the viewport.
     invoke GetConsoleMode, inputHandle, ADDR savedInputMode
@@ -215,13 +236,14 @@ noPalette:
     ret
 SetBoardPalette ENDP
 
-; SendTerminalSequence - write a VT control sequence, with VT processing on just for it
+; SendTerminalSequence - write VT text, with VT processing on just for it
 ; in:  pSeq, seqLength
-; out: none (nothing is written when the console has no VT support)
+; out: EAX = 1 written, 0 not (the console has no VT support or the write failed)
 ; clobbers: eax, ecx, edx, flags
 SendTerminalSequence PROC, pSeq:PTR BYTE, seqLength:DWORD
-    LOCAL outMode:DWORD, written:DWORD
+    LOCAL outMode:DWORD, written:DWORD, sent:DWORD
 
+    mov sent, 0
     invoke GetConsoleMode, outputHandle, ADDR outMode
     test eax, eax
     jz sequenceDone
@@ -231,10 +253,54 @@ SendTerminalSequence PROC, pSeq:PTR BYTE, seqLength:DWORD
     test eax, eax
     jz sequenceDone
     invoke WriteConsole, outputHandle, pSeq, seqLength, ADDR written, 0
+    mov sent, eax
     invoke SetConsoleMode, outputHandle, outMode
 sequenceDone:
+    mov eax, sent
+    test eax, eax
+    jz sequenceFailed
+    mov eax, 1
+sequenceFailed:
     ret
 SendTerminalSequence ENDP
+
+; IsPseudoConsole - tell whether a terminal such as Windows Terminal draws this console
+; in:  none
+; out: EAX = 1 pseudo console (palette API has no effect there), 0 classic console window
+; clobbers: eax, ecx, edx, flags
+IsPseudoConsole PROC USES esi edi
+    ; Windows Terminal sets WT_SESSION for the programs it starts
+    invoke GetEnvironmentVariableA, ADDR wtSessionName, 0, 0
+    test eax, eax
+    jnz pseudoConsole
+    ; Other terminals: a pseudo console's window is a hidden one of this class.
+    ; GetConsoleWindow is looked up at run time like the palette functions.
+    invoke LoadLibraryA, ADDR kernelName
+    test eax, eax
+    jz classicConsole
+    invoke GetProcAddress, eax, ADDR getWindowName
+    test eax, eax
+    jz classicConsole
+    call eax                    ; HWND GetConsoleWindow(void), stdcall
+    test eax, eax
+    jz classicConsole
+    invoke GetClassNameA, eax, ADDR windowClass, SIZEOF windowClass
+    test eax, eax
+    jz classicConsole
+    ; compare including the terminating zero
+    mov esi, OFFSET windowClass
+    mov edi, OFFSET ptyClassName
+    mov ecx, SIZEOF ptyClassName
+    cld
+    repe cmpsb
+    jne classicConsole
+pseudoConsole:
+    mov eax, 1
+    ret
+classicConsole:
+    xor eax, eax
+    ret
+IsPseudoConsole ENDP
 
 ; SetWindowTitle - change the text in the console window's title bar
 ; in:  pText (zero-terminated ASCII)
@@ -391,15 +457,6 @@ invalidateFrame:
     ret
 RefreshViewport ENDP
 
-; ForceFullFrame - make the next PresentFrame write the whole frame (and the palette)
-; in:  none
-; out: none
-; clobbers: none
-ForceFullFrame PROC
-    mov frameValid, 0
-    ret
-ForceFullFrame ENDP
-
 ; ClearBackBuffer - erase the in-memory frame including unused margins
 ; in:  none
 ; out: none
@@ -553,6 +610,188 @@ blockDone:
     ret
 PaintBlock ENDP
 
+; VtPutByte - append one byte to the VT text being composed
+; in:  value (low byte)
+; out: none
+; clobbers: eax, edx
+VtPutByte PROC, value:DWORD
+    mov edx, vtLength
+    mov eax, value
+    mov vtText[edx], al
+    inc vtLength
+    ret
+VtPutByte ENDP
+
+; VtPutNumber - append an unsigned number in decimal
+; in:  value
+; out: none
+; clobbers: eax, ecx, edx, flags
+VtPutNumber PROC USES ebx, value:DWORD
+    mov eax, value
+    mov ebx, 10
+    xor ecx, ecx
+nextDigit:
+    ; digits come out last first, so stack them
+    xor edx, edx
+    div ebx
+    add edx, '0'
+    push edx
+    inc ecx
+    test eax, eax
+    jnz nextDigit
+storeDigit:
+    pop eax
+    mov edx, vtLength
+    mov vtText[edx], al
+    inc vtLength
+    loop storeDigit
+    ret
+VtPutNumber ENDP
+
+; VtPutColor - append the SGR parameters for one console colour
+; in:  colour (0-15), base (30 foreground, 40 background)
+; out: none
+; clobbers: eax, ecx, edx, flags
+VtPutColor PROC USES ebx, colour:DWORD, base:DWORD
+    mov eax, colour
+    mov ebx, vtRgb[eax*TYPE DWORD]
+    cmp ebx, -1
+    je terminalColor
+    ; 38;2;r;g;b or 48;2;r;g;b from a COLORREF (00BBGGRRh)
+    mov eax, base
+    add eax, 8
+    invoke VtPutNumber, eax
+    invoke VtPutByte, ';'
+    invoke VtPutByte, '2'
+    invoke VtPutByte, ';'
+    movzx eax, bl
+    invoke VtPutNumber, eax
+    invoke VtPutByte, ';'
+    movzx eax, bh
+    invoke VtPutNumber, eax
+    invoke VtPutByte, ';'
+    shr ebx, 16
+    movzx eax, bl
+    invoke VtPutNumber, eax
+    ret
+terminalColor:
+    ; 30-37 / 40-47 for the dark colours, 90-97 / 100-107 for the bright ones
+    mov ecx, colour
+    and ecx, 7
+    movzx eax, vtIndex[ecx]
+    add eax, base
+    test colour, 8
+    jz darkColor
+    add eax, 60
+darkColor:
+    invoke VtPutNumber, eax
+    ret
+VtPutColor ENDP
+
+; WriteFrameBlockVT - WriteFrameBlock for a pseudo console: the cells as VT text
+; in:  screenX, screenY (top-left of the window), sourceX, sourceY (in backBuffer), spanX, spanY
+; out: EAX = 1 written (clipped to the window), 0 failed
+; clobbers: eax, ecx, edx, flags
+WriteFrameBlockVT PROC USES ebx esi edi, screenX:DWORD, screenY:DWORD, sourceX:DWORD, sourceY:DWORD, spanX:DWORD, spanY:DWORD
+    LOCAL columns:DWORD, rows:DWORD, row:DWORD
+
+    ; Clip to the window: a cell past the right edge would wrap onto the next row.
+    mov eax, viewWidth
+    sub eax, screenX
+    jbe blockClipped
+    cmp eax, spanX
+    jbe widthReady
+    mov eax, spanX
+widthReady:
+    mov columns, eax
+    mov eax, viewHeight
+    sub eax, screenY
+    jbe blockClipped
+    cmp eax, spanY
+    jbe heightReady
+    mov eax, spanY
+heightReady:
+    mov rows, eax
+    mov vtLength, 0
+    mov row, 0
+nextVtRow:
+    ; ESC [ row ; column H (1-based) moves to the start of the row
+    invoke VtPutByte, 1Bh
+    invoke VtPutByte, '['
+    mov eax, screenY
+    add eax, row
+    inc eax
+    invoke VtPutNumber, eax
+    invoke VtPutByte, ';'
+    mov eax, screenX
+    inc eax
+    invoke VtPutNumber, eax
+    invoke VtPutByte, 'H'
+    mov eax, sourceY
+    add eax, row
+    mov edx, BUFFER_WIDTH
+    mul edx
+    add eax, sourceX
+    lea esi, backBuffer[eax*SIZEOF CHAR_INFO]
+    mov ebx, columns
+    mov edi, -1                 ; attribute last sent; none yet in this row
+nextVtCell:
+    ; send what is composed before one more cell could overflow vtText
+    cmp vtLength, VT_TEXT_MAX - VT_CELL_MAX
+    jb roomForCell
+    invoke SendTerminalSequence, ADDR vtText, vtLength
+    mov vtLength, 0
+    test eax, eax
+    jz blockFailed
+roomForCell:
+    movzx eax, [esi].CHAR_INFO.attributes
+    cmp eax, edi
+    je sameAttributes
+    mov edi, eax
+    ; ESC [ fg ; bg m
+    invoke VtPutByte, 1Bh
+    invoke VtPutByte, '['
+    mov eax, edi
+    and eax, 0Fh
+    invoke VtPutColor, eax, 30
+    invoke VtPutByte, ';'
+    mov eax, edi
+    shr eax, 4
+    and eax, 0Fh
+    invoke VtPutColor, eax, 40
+    invoke VtPutByte, 'm'
+sameAttributes:
+    ; the glyph is the ANSI byte of WriteConsoleOutputA; never send control codes
+    movzx eax, BYTE PTR [esi].CHAR_INFO.glyphWord
+    cmp eax, ' '
+    jae glyphReady
+    mov eax, ' '
+glyphReady:
+    invoke VtPutByte, eax
+    add esi, SIZEOF CHAR_INFO
+    dec ebx
+    jnz nextVtCell
+    inc row
+    mov eax, row
+    cmp eax, rows
+    jb nextVtRow
+    ; ESC [ 0 m: later text uses the default colours again
+    invoke VtPutByte, 1Bh
+    invoke VtPutByte, '['
+    invoke VtPutByte, '0'
+    invoke VtPutByte, 'm'
+    invoke SendTerminalSequence, ADDR vtText, vtLength
+    mov vtLength, 0
+    test eax, eax
+    jz blockFailed
+blockClipped:
+    mov eax, 1
+    ret
+blockFailed:
+    xor eax, eax
+    ret
+WriteFrameBlockVT ENDP
+
 ; WriteFrameBlock - submit a part of the buffer at a window-relative position, clipped to the view
 ; in:  screenX, screenY (inside the visible window), sourceX, sourceY, spanX, spanY (part of backBuffer)
 ; out: EAX = 1 complete, 0 failed or clipped during resize
@@ -560,6 +799,11 @@ PaintBlock ENDP
 WriteFrameBlock PROC USES ebx esi, screenX:DWORD, screenY:DWORD, sourceX:DWORD, sourceY:DWORD, spanX:DWORD, spanY:DWORD
     LOCAL region:SMALL_RECT, sourceOrigin:COORD
 
+    cmp vtFrames, 0
+    je consoleCells
+    invoke WriteFrameBlockVT, screenX, screenY, sourceX, sourceY, spanX, spanY
+    ret
+consoleCells:
     mov eax, sourceX
     mov sourceOrigin.X, ax
     mov eax, sourceY
@@ -701,9 +945,6 @@ changesHidden:
     jmp frameComplete
 
 fullFrame:
-    ; Send the palette again with every full frame. The first copy, sent at startup,
-    ; can be lost while Windows hands a new console over to Windows Terminal.
-    invoke SendTerminalSequence, ADDR boardColorSeq, BOARD_COLOR_LEN
     invoke WriteFrameBlock, 0, 0, 0, 0, BUFFER_WIDTH, BUFFER_HEIGHT
     test eax, eax
     jz frameFailed
@@ -760,7 +1001,6 @@ restoreCursor:
     je restoreInput
     invoke SetConsoleCursorInfo, outputHandle, ADDR savedCursor
 restoreInput:
-    invoke SendTerminalSequence, ADDR boardResetSeq, BOARD_RESET_LEN
     cmp paletteChanged, 0
     je restoreMode
     invoke SetBoardPalette, 1

@@ -16,6 +16,7 @@
     lastFromCell    DWORD NO_CELL
     lastWallIndex   DWORD NO_ANCHOR
     boardTitle      BYTE "CROSSGRID",0
+    smallViewHint   BYTE "Small view: maximise the window or press F11",0
     local2Title     BYTE "LOCAL 2P MATCH",0
     local4Title     BYTE "LOCAL 4P MATCH",0
     online2Title    BYTE "ONLINE 2P MATCH",0
@@ -740,6 +741,11 @@ DrawBoard PROC USES esi, pGame:PTR GameState
     ret
 viewReady:
     invoke PrintAt, 1, 0, COLOR_TITLE, ADDR boardTitle
+    ; Windows Terminal opens smaller than the full layout and ignores FitConsoleWindow
+    cmp tileWidth, SMALL_TILE_W
+    jne fullView
+    invoke PrintAt, SMALL_HINT_X, 0, COLOR_MUTED, ADDR smallViewHint
+fullView:
     call DrawColumnLabels
     xor esi, esi
 drawNextRow:

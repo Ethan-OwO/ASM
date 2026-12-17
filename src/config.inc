@@ -275,9 +275,12 @@ IF (SMALL_BOARD_H LT PANEL_H) OR (COMPACT_WIDTH LT ORIGIN_X + FOOTER_W)
     .ERR <Compact layout must fit the panel and footer>
 ENDIF
 
+SMALL_HINT_X        EQU 12      ; small layout: "maximise" hint on the title row
 MARK_W              EQU 2       ; full layout: hint, cursor and trail blocks are this wide
 PAWN_W              EQU 4       ; full layout: a pawn is this wide, centred, full cell height
 ENABLE_VT_OUTPUT    EQU 0004h   ; ENABLE_VIRTUAL_TERMINAL_PROCESSING (output mode)
+VT_TEXT_MAX         EQU 32768   ; VT frames (pseudo console): text sent per write
+VT_CELL_MAX         EQU 64      ; most VT text one cell can need (two RGB colours and a glyph)
 CONSOLE_TITLE_MAX   EQU 1024    ; saved window title, restored on exit
 SPIN_STEP_MS        EQU 250     ; online wait: the spinner advances this often
 INTRO_MS            EQU 3000    ; online: how long the seat screen stays before the match
@@ -315,6 +318,7 @@ COLOR_P4            EQU lightMagenta
 ; grey tiles on black grooves made the eye see flickering dots at the crossings (Hermann
 ; grid illusion); the dimmer tile lowers the contrast that causes it. The tile entry
 ; (green) is unused elsewhere, so tiles fall back to plain grey when the palette is fixed.
+; Windows Terminal ignores the palette; there these colours are sent as 24-bit VT colours.
 TILE_SLOT           EQU green
 COLOR_TILE          EQU black + (TILE_SLOT * 16)
 COLOR_TILE_PLAIN    EQU black + (gray * 16)
@@ -345,6 +349,7 @@ InitializeRenderer PROTO
 SetWindowTitle     PROTO, pText:PTR BYTE
 SetBoardPalette    PROTO, restoring:DWORD
 SendTerminalSequence PROTO, pSeq:PTR BYTE, seqLength:DWORD
+IsPseudoConsole    PROTO
 ShutdownRenderer   PROTO
 RefreshLayout      PROTO
 PrepareTurn        PROTO, pGame:PTR GameState
