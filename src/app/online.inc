@@ -1,5 +1,7 @@
 ; Online: join a room on the relay before a match, and read the other players' actions during it.
-; Uses Net for the connection and Renderer for messages; never changes gameData.
+; Uses Net for the connection and the back buffer for the screen; never changes gameData.
+; Every screen here is composed in full from the lobby state below and presented in one write,
+; so a resize or a failed write can always redraw it.
 ;
 ;   menu 3 -> JoinOnlineGame (player count, server, room) -> JOIN -> wait for S<seat><count>
 ;   during the match, SOURCE_REMOTE seats -> ReadRemoteAction -> GameAction
@@ -9,6 +11,7 @@
     askServerText   BYTE "Server (Enter: ",0
     askServerTail   BYTE "): ",0
     askRoomText     BYTE "Room (1-8 letters or digits, Enter: back): ",0
+    inputCursor     BYTE "_",0
     badRoomText     BYTE "Use 1 to 8 letters or digits.",0
     connectingText  BYTE "Connecting to the server...",0
     waitRoomText    BYTE "Room ",0
@@ -28,9 +31,16 @@
     desyncText      BYTE "Out of sync with the other players. Press any key.",0
     defaultHost     BYTE NET_DEFAULT_HOST,0
     joinPrefix      BYTE "JOIN "
-    hostInput       BYTE NET_HOST_MAX + 1 DUP(0)
-    roomInput       BYTE NET_ROOM_MAX + 2 DUP(0)    ; one spare byte to notice a 9th character
+    hostInput       BYTE NET_HOST_MAX + 1 DUP(0)    ; as typed; empty means defaultHost
+    connectHost     BYTE NET_HOST_MAX + 1 DUP(0)    ; split in place by ParsePort
+    roomInput       BYTE NET_ROOM_MAX + 1 DUP(0)
     joinLine        BYTE SIZEOF joinPrefix + NET_ROOM_MAX + 3 DUP(?)
+    ; lobby state read by DrawLobby
+    lobbyStage      DWORD LOBBY_PLAYERS
+    lobbyPlayers    DWORD 0         ; 0 until chosen
+    lobbyRoomError  DWORD 0         ; 1 shows badRoomText
+    lobbyStatus     DWORD 0         ; 0, OFFSET connectingText, or OFFSET waitRoomText (waiting line)
+    lobbyError      DWORD 0         ; error text shown with anyKeyText, or 0
 
 .code
 ; ParsePort - split "host:port" in place and read the port
@@ -107,15 +117,140 @@ notRoomCode:
     ret
 IsRoomCode ENDP
 
+; DrawLobby - compose and present the whole lobby screen from the lobby state
+; in:  none
+; out: none
+; clobbers: eax, ecx, edx, flags
+DrawLobby PROC
+    call ClearBackBuffer
+    invoke PrintAt, MENU_X, MENU_Y, COLOR_TITLE, ADDR onlineTitle
+    invoke PrintAt, MENU_X, MENU_Y + 2, COLOR_TEXT, ADDR askPlayersText
+    cmp lobbyPlayers, 0
+    je playersCursor
+    invoke PutNumberAt, eax, MENU_Y + 2, COLOR_TEXT, lobbyPlayers
+    jmp drawServer
+playersCursor:
+    invoke PrintAt, eax, MENU_Y + 2, COLOR_TEXT, ADDR inputCursor
+drawServer:
+    cmp lobbyStage, LOBBY_SERVER
+    jb drawLobbyStatus
+    invoke PrintAt, MENU_X, MENU_Y + 3, COLOR_TEXT, ADDR askServerText
+    invoke PrintAt, eax, MENU_Y + 3, COLOR_TEXT, ADDR defaultHost
+    invoke PrintAt, eax, MENU_Y + 3, COLOR_TEXT, ADDR askServerTail
+    invoke PrintAt, eax, MENU_Y + 3, COLOR_TEXT, ADDR hostInput
+    cmp lobbyStage, LOBBY_SERVER
+    jne drawRoom
+    invoke PrintAt, eax, MENU_Y + 3, COLOR_TEXT, ADDR inputCursor
+    jmp drawLobbyStatus
+drawRoom:
+    invoke PrintAt, MENU_X, MENU_Y + 4, COLOR_TEXT, ADDR askRoomText
+    invoke PrintAt, eax, MENU_Y + 4, COLOR_TEXT, ADDR roomInput
+    cmp lobbyStage, LOBBY_ROOM
+    jne drawLobbyStatus
+    invoke PrintAt, eax, MENU_Y + 4, COLOR_TEXT, ADDR inputCursor
+    cmp lobbyRoomError, 0
+    je drawLobbyStatus
+    invoke PrintAt, MENU_X, MENU_Y + 5, COLOR_INVALID, ADDR badRoomText
+drawLobbyStatus:
+    mov edx, lobbyStatus
+    test edx, edx
+    jz drawError
+    cmp edx, OFFSET waitRoomText
+    je drawWaiting
+    invoke PrintAt, MENU_X, MENU_Y + 7, COLOR_MUTED, edx
+    jmp drawError
+drawWaiting:
+    invoke PrintAt, MENU_X, MENU_Y + 7, COLOR_TEXT, ADDR waitRoomText
+    invoke PrintAt, eax, MENU_Y + 7, COLOR_TEXT, ADDR roomInput
+    invoke PrintAt, eax, MENU_Y + 7, COLOR_TEXT, ADDR waitRoomTail
+drawError:
+    cmp lobbyError, 0
+    je lobbyComposed
+    invoke PrintAt, MENU_X, MENU_Y + 9, COLOR_INVALID, lobbyError
+    invoke PrintAt, MENU_X, MENU_Y + 10, COLOR_TEXT, ADDR anyKeyText
+lobbyComposed:
+    call PresentFrame
+    ret
+DrawLobby ENDP
+
+; ReadLobbyKey - redraw the lobby, then wait for a key; window changes only redraw
+; in:  none
+; out: EAX = key (bit 16 set, AL = ASCII code, AH = scan code) or CMD_INPUT_ERROR
+; clobbers: eax, ecx, edx, flags
+ReadLobbyKey PROC
+redrawLobby:
+    call DrawLobby
+waitLobbyKey:
+    call ReadKeyEvent
+    cmp eax, CMD_INPUT_ERROR
+    je lobbyKeyDone
+    cmp eax, KEY_RESIZE
+    je lobbyResized
+    push eax
+    ; a resize may also come without an event: check once per key, like the main menu
+    call RefreshLayout
+    pop eax
+lobbyKeyDone:
+    ret
+lobbyResized:
+    call RefreshLayout
+    jmp redrawLobby
+ReadLobbyKey ENDP
+
+; ReadLobbyLine - edit one line of text in the lobby (typed characters, Backspace, Enter, Esc)
+; in:  pText (buffer shown by DrawLobby, maxLength + 1 bytes), maxLength
+; out: EAX = length after Enter, or -1 after Esc or an input error
+; clobbers: eax, ecx, edx, flags
+ReadLobbyLine PROC USES ebx esi, pText:PTR BYTE, maxLength:DWORD
+    mov esi, pText
+    xor ebx, ebx
+    mov BYTE PTR [esi], 0
+nextLineKey:
+    call ReadLobbyKey
+    cmp eax, CMD_INPUT_ERROR
+    je lineCancelled
+    cmp al, 0Dh                 ; Enter
+    je lineDone
+    cmp al, 1Bh                 ; Esc
+    je lineCancelled
+    cmp al, 08h                 ; Backspace
+    je eraseChar
+    ; printable ASCII only; arrows and other special keys have AL = 0
+    cmp al, ' '
+    jb nextLineKey
+    cmp al, '~'
+    ja nextLineKey
+    cmp ebx, maxLength
+    jae nextLineKey
+    mov [esi + ebx], al
+    inc ebx
+    mov BYTE PTR [esi + ebx], 0
+    jmp nextLineKey
+eraseChar:
+    test ebx, ebx
+    jz nextLineKey
+    dec ebx
+    mov BYTE PTR [esi + ebx], 0
+    jmp nextLineKey
+lineDone:
+    mov eax, ebx
+    ret
+lineCancelled:
+    mov eax, -1
+    ret
+ReadLobbyLine ENDP
+
 ; ShowLobbyError - close the connection, say why joining failed and wait for a key
 ; in:  pText
 ; out: none
 ; clobbers: eax, ecx, edx, flags
 ShowLobbyError PROC, pText:PTR BYTE
     call NetClose
-    invoke PrintAt, MENU_X, MENU_Y + 9, COLOR_INVALID, pText
-    invoke PrintAt, MENU_X, MENU_Y + 10, COLOR_TEXT, ADDR anyKeyText
-    call ReadKeyEvent
+    mov lobbyStatus, 0
+    mov eax, pText
+    mov lobbyError, eax
+    call ReadLobbyKey
+    mov lobbyError, 0
     ret
 ShowLobbyError ENDP
 
@@ -125,21 +260,28 @@ ShowLobbyError ENDP
 ; clobbers: eax, ecx, edx, flags
 WaitForStart PROC, playerCount:DWORD
     LOCAL reply[NET_MSG_LEN]:BYTE
+redrawWaiting:
+    call DrawLobby
 waitReply:
     invoke NetPollMessage, ADDR reply, NET_POLL_MS
     cmp eax, NET_POLL_MESSAGE
     je gotReply
     cmp eax, NET_POLL_CLOSED
     je serverGone
-    ; between polls: Esc cancels, other keys are dropped
+    ; between polls: Esc cancels, a resize redraws, other keys are dropped
     call PeekKeyEvent
     test eax, eax
     jz waitReply
+    cmp eax, KEY_RESIZE
+    je waitResized
     cmp al, 1Bh
     jne waitReply
     call NetClose
     xor eax, eax
     ret
+waitResized:
+    call RefreshLayout
+    jmp redrawWaiting
 
 gotReply:
     ; S<seat><count>: seats follow the join order
@@ -186,71 +328,70 @@ WaitForStart ENDP
 ; out: EAX = player count (connected, netSeat set), or 0 to go back to the main menu
 ; clobbers: eax, ecx, edx, flags
 JoinOnlineGame PROC USES ebx esi edi
-    LOCAL players:DWORD, port:DWORD
+    LOCAL port:DWORD
 
-    mov eax, COLOR_TEXT
-    call SetTextColor
-    call Clrscr
-    invoke PrintAt, MENU_X, MENU_Y, COLOR_TITLE, ADDR onlineTitle
-    invoke PrintAt, MENU_X, MENU_Y + 2, COLOR_TEXT, ADDR askPlayersText
+    mov lobbyStage, LOBBY_PLAYERS
+    mov lobbyPlayers, 0
+    mov lobbyRoomError, 0
+    mov lobbyStatus, 0
+    mov lobbyError, 0
+    mov hostInput[0], 0
+    mov roomInput[0], 0
+    call RefreshLayout
 readPlayers:
-    call ReadKeyEvent
+    call ReadLobbyKey
+    cmp eax, CMD_INPUT_ERROR
+    je joinCancelled
     cmp al, 1Bh
     je joinCancelled
-    mov players, PLAYERS_2P
+    mov lobbyPlayers, PLAYERS_2P
     cmp al, '2'
     je playersChosen
-    mov players, PLAYERS_4P
+    mov lobbyPlayers, PLAYERS_4P
     cmp al, '4'
     je playersChosen
+    mov lobbyPlayers, 0
     jmp readPlayers
 playersChosen:
-    call WriteChar              ; echo the digit after the prompt
-
-    ; server: Irvine ReadString echoes the typing and returns the length in EAX
-    invoke PrintAt, MENU_X, MENU_Y + 3, COLOR_TEXT, ADDR askServerText
-    mov edx, OFFSET defaultHost
-    call WriteString
-    mov edx, OFFSET askServerTail
-    call WriteString
-    mov edx, OFFSET hostInput
-    mov ecx, NET_HOST_MAX
-    call ReadString
+    mov lobbyStage, LOBBY_SERVER
+    invoke ReadLobbyLine, ADDR hostInput, NET_HOST_MAX
+    cmp eax, -1
+    je joinCancelled
+    ; ParsePort splits its text, so work on a copy and keep hostInput as typed
+    mov esi, OFFSET hostInput
+    mov ecx, SIZEOF hostInput
     test eax, eax
-    jnz hostTyped
+    jnz copyHost
     mov esi, OFFSET defaultHost
-    mov edi, OFFSET hostInput
     mov ecx, SIZEOF defaultHost
+copyHost:
+    mov edi, OFFSET connectHost
     cld
     rep movsb
-hostTyped:
-    invoke ParsePort, ADDR hostInput
+    invoke ParsePort, ADDR connectHost
     mov port, eax
     test eax, eax
     jz portRejected
-    cmp hostInput[0], 0         ; ":7777" has no host
+    cmp connectHost[0], 0       ; ":7777" has no host
     jne askRoom
 portRejected:
     invoke ShowLobbyError, ADDR badPortText
     jmp joinCancelled
 
 askRoom:
-    invoke PrintAt, MENU_X, MENU_Y + 4, COLOR_TEXT, ADDR clearFooterLine
-    invoke PrintAt, MENU_X, MENU_Y + 4, COLOR_TEXT, ADDR askRoomText
-    mov edx, OFFSET roomInput
-    mov ecx, NET_ROOM_MAX + 1
-    call ReadString
+    mov lobbyStage, LOBBY_ROOM
+    invoke ReadLobbyLine, ADDR roomInput, NET_ROOM_MAX
+    cmp eax, -1
+    je joinCancelled
     test eax, eax
     jz joinCancelled
     mov ebx, eax                ; room code length
     invoke IsRoomCode, ADDR roomInput, ebx
+    mov lobbyRoomError, 1
     test eax, eax
-    jnz roomReady
-    invoke PrintAt, MENU_X, MENU_Y + 5, COLOR_INVALID, ADDR badRoomText
-    jmp askRoom
+    jz askRoom
+    mov lobbyRoomError, 0
 
-roomReady:
-    invoke PrintAt, MENU_X, MENU_Y + 5, COLOR_TEXT, ADDR clearFooterLine
     ; build "JOIN <room> <players>" + LF; EDI ends up as the line length
     cld
     mov edi, OFFSET joinLine
@@ -261,15 +402,17 @@ roomReady:
     mov ecx, ebx
     rep movsb
     mov BYTE PTR [edi], ' '
-    mov eax, players
+    mov eax, lobbyPlayers
     add al, '0'
     mov [edi + 1], al
     mov BYTE PTR [edi + 2], 0Ah
     add edi, 3
     sub edi, OFFSET joinLine
 
-    invoke PrintAt, MENU_X, MENU_Y + 7, COLOR_MUTED, ADDR connectingText
-    invoke NetConnect, ADDR hostInput, port
+    mov lobbyStage, LOBBY_JOIN
+    mov lobbyStatus, OFFSET connectingText
+    call DrawLobby
+    invoke NetConnect, ADDR connectHost, port
     cmp eax, RESULT_OK
     je connected
     mov edx, OFFSET connectFailText
@@ -291,16 +434,11 @@ connected:
     invoke ShowLobbyError, ADDR serverGoneText
     jmp joinCancelled
 joinSent:
-    invoke PrintAt, MENU_X, MENU_Y + 7, COLOR_TEXT, ADDR clearFooterLine
-    invoke PrintAt, MENU_X, MENU_Y + 7, COLOR_TEXT, ADDR waitRoomText
-    mov edx, OFFSET roomInput
-    call WriteString
-    mov edx, OFFSET waitRoomTail
-    call WriteString
-    invoke WaitForStart, players
+    mov lobbyStatus, OFFSET waitRoomText
+    invoke WaitForStart, lobbyPlayers
     test eax, eax
     jz joinCancelled
-    mov eax, players
+    mov eax, lobbyPlayers
     ret
 joinCancelled:
     xor eax, eax
@@ -317,7 +455,9 @@ ReadRemoteAction PROC USES edi, pGame:PTR GameState, pAction:PTR GameAction
 
     mov edi, pAction
 showWaiting:
+    invoke DrawBoardSelection, pGame, NULL, RESULT_OK
     invoke DrawFooterMessage, COLOR_MUTED, ADDR waitTurnText
+    call PresentFrame
 waitLoop:
     ; poll the socket for up to NET_POLL_MS, then the keyboard, so neither can starve the other
     invoke NetPollMessage, ADDR message, NET_POLL_MS
@@ -329,15 +469,19 @@ waitLoop:
     call PeekKeyEvent
     test eax, eax
     jz waitLoop
+    cmp eax, KEY_RESIZE
+    je waitResized
     cmp al, 1Bh
     jne waitLoop
     ; the pause menu blocks; messages that arrive meanwhile wait in the socket buffer
-    call ShowPauseMenu
+    invoke ShowMatchMenu, pGame, NULL, MENU_PAUSE
     cmp eax, CMD_MAIN_MENU
     je leaveMatch
     cmp eax, CMD_QUIT
     je exitApp
-    invoke DrawBoard, pGame
+    jmp showWaiting
+waitResized:
+    call RefreshLayout
     jmp showWaiting
 
 gotMessage:
@@ -366,20 +510,27 @@ exitApp:
 ReadRemoteAction ENDP
 
 ; ShowNetworkEnd - tell the player why the online match ended and wait for a key
-; in:  reason (NETR_*)
+; in:  pGame (read only), reason (NETR_*)
 ; out: none
 ; clobbers: eax, ecx, edx, flags
-ShowNetworkEnd PROC, reason:DWORD
-    mov edx, OFFSET lostText
+ShowNetworkEnd PROC USES esi, pGame:PTR GameState, reason:DWORD
+    mov esi, OFFSET lostText
     cmp reason, NETR_PEER_LEFT
     jne checkDesync
-    mov edx, OFFSET peerLeftText
+    mov esi, OFFSET peerLeftText
 checkDesync:
     cmp reason, NETR_DESYNC
     jne showReason
-    mov edx, OFFSET desyncText
+    mov esi, OFFSET desyncText
 showReason:
-    invoke DrawFooterMessage, COLOR_INVALID, edx
+    invoke DrawBoardSelection, pGame, NULL, RESULT_OK
+    invoke DrawFooterMessage, COLOR_INVALID, esi
+    call PresentFrame
     call ReadKeyEvent
+    cmp eax, KEY_RESIZE
+    jne reasonSeen
+    call RefreshLayout
+    jmp showReason
+reasonSeen:
     ret
 ShowNetworkEnd ENDP

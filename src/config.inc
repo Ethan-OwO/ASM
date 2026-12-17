@@ -148,6 +148,12 @@ NET_HOST_MAX        EQU 63      ; server name or address typed in the online men
 NET_ROOM_MAX        EQU 8       ; room code: 1..8 letters or digits
 NET_POLL_MS         EQU 50      ; how long one wait for network data may block the key check
 
+; Online lobby steps (JoinOnlineGame); DrawLobby shows every line up to the current one
+LOBBY_PLAYERS       EQU 0       ; asking for the player count
+LOBBY_SERVER        EQU 1       ; typing the server
+LOBBY_ROOM          EQU 2       ; typing the room code
+LOBBY_JOIN          EQU 3       ; connecting or waiting for the room to fill
+
 IF CELL_COUNT GT 100
     .ERR <Move messages carry the cell number as two decimal digits>
 ENDIF
@@ -205,6 +211,7 @@ NetTimeout ENDS
 SEL_MOVE            EQU 0
 SEL_WALL            EQU 1
 
+CMD_INPUT_ERROR     EQU -1      ; ReadConsoleInput failed
 CMD_NONE            EQU 0
 CMD_UP              EQU 1
 CMD_RIGHT           EQU 2
@@ -218,6 +225,14 @@ CMD_NEW_GAME        EQU 9       ; N: new game (pause / game-over screen)
 CMD_MAIN_MENU       EQU 10      ; M: main menu (pause / game-over screen)
 CMD_QUIT            EQU 11      ; Q: quit (pause / game-over screen)
 CMD_NET_CLOSED      EQU 12      ; online: the connection ended during your turn (netCloseReason)
+
+; ReadKeyEvent / PeekKeyEvent result for a window size change: ASCII and scan code 0, so
+; CommandFromKey maps it to CMD_NONE; bit 17 keeps it apart from every key (bit 16) and from 0
+KEY_RESIZE          EQU 20000h
+
+; ShowMatchMenu kinds
+MENU_PAUSE          EQU 0       ; Esc during a match: resume is allowed
+MENU_GAME_OVER      EQU 1       ; after a win: show the winner
 
 ; Fields use a sel prefix to avoid clashing with parameter names.
 SelectionState STRUCT
@@ -246,6 +261,16 @@ BOARD_H             EQU BOARD_ROWS * (TILE_H + GAP_H) - GAP_H
 SMALL_BOARD_W       EQU BOARD_COLS * (SMALL_TILE_W + GAP_W) - GAP_W
 SMALL_BOARD_H       EQU BOARD_ROWS * (SMALL_TILE_H + GAP_H) - GAP_H
 
+; The full layout also bounds the static frame. Both layouts include the footer.
+BUFFER_WIDTH        EQU ORIGIN_X + BOARD_W + PANEL_GAP + PANEL_W
+BUFFER_HEIGHT       EQU ORIGIN_Y + BOARD_H + FOOTER_H
+BUFFER_SIZE         EQU BUFFER_WIDTH * BUFFER_HEIGHT
+COMPACT_WIDTH       EQU ORIGIN_X + SMALL_BOARD_W + PANEL_GAP + PANEL_W
+COMPACT_HEIGHT      EQU ORIGIN_Y + SMALL_BOARD_H + FOOTER_H
+IF (SMALL_BOARD_H LT PANEL_H) OR (COMPACT_WIDTH LT ORIGIN_X + FOOTER_W)
+    .ERR <Compact layout must fit the panel and footer>
+ENDIF
+
 MENU_X              EQU 4       ; main menu top-left corner
 MENU_Y              EQU 2
 
@@ -267,14 +292,15 @@ COLOR_INVALID       EQU lightRed
 
 ; Forward declarations for cross-module calls in dependency order.
 InitializeGame     PROTO, pGame:PTR GameState, playerCount:DWORD
-DrawBoard          PROTO, pGame:PTR GameState
-DrawSelection      PROTO, pGame:PTR GameState, pSel:PTR SelectionState
-DrawBoardSelection PROTO, pGame:PTR GameState, pSel:PTR SelectionState
+InitializeRenderer PROTO
+ShutdownRenderer   PROTO
+RefreshLayout      PROTO
+PrepareTurn        PROTO, pGame:PTR GameState
+DrawBoardSelection PROTO, pGame:PTR GameState, pSel:PTR SelectionState, errCode:DWORD
 IsBoardVisible     PROTO
 ReadKeyEvent       PROTO
-FitsWindow         PROTO
 ShowMainMenu       PROTO
-ShowPauseMenu      PROTO
+ShowMatchMenu      PROTO, pGame:PTR GameState, pSel:PTR SelectionState, menuKind:DWORD
 RunMatch           PROTO, mode:DWORD
 IF RUN_BOARD_TESTS
     RunBoardTests PROTO

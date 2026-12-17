@@ -10,6 +10,15 @@
     ownerText     BYTE "Owners",0
     pathText      BYTE "BFS",0
     pathCaseText  BYTE " B",0
+    bufferText    BYTE "Buffer",0
+    renderText    BYTE "Render",0
+    waitText      BYTE "  Press any key to continue...",0
+    ; Each row has four entries. Keep results so resize never repeats a test.
+    TESTS_PER_ROW EQU 4
+    testNames     DWORD (TESTS_PER_ROW * FOOTER_H) DUP(0)
+    testPrefixes  DWORD (TESTS_PER_ROW * FOOTER_H) DUP(0)
+    testCount     DWORD 0
+    failedPath    DWORD 0
 
 .code
 ; TestGameReset - InitializeGame must not rely on zeroed memory
@@ -1113,27 +1122,74 @@ codecFailed:
     ret
 TestNetCodec ENDP
 
-; ReportBoardTest - print one [PASS]/[FAIL] entry
+; ReportBoardTest - record a [PASS]/[FAIL] entry for the test screen
 ; in:  pName, passed (1/0)
 ; out: none
-; clobbers: eax, ecx, edx, flags
+; clobbers: eax, edx, flags
 ReportBoardTest PROC, pName:PTR BYTE, passed:DWORD
+    mov eax, testCount
+    cmp eax, LENGTHOF testNames
+    jae reportDone
+    mov edx, pName
+    mov testNames[eax*TYPE DWORD], edx
     mov edx, OFFSET failText
     cmp passed, 1
-    jne printResult
+    jne recordResult
     mov edx, OFFSET passText
-printResult:
-    call WriteString
-    mov edx, pName
-    call WriteString
+recordResult:
+    mov testPrefixes[eax*TYPE DWORD], edx
+    inc testCount
+reportDone:
     ret
 ReportBoardTest ENDP
 
-; RunBoardTests - run all self-test groups, four or five per line
+; DrawTestReport - fit the recorded results and wait prompt in the current footer
 ; in:  none
 ; out: none
 ; clobbers: eax, ecx, edx, flags
-RunBoardTests PROC USES ebx
+DrawTestReport PROC USES ebx esi edi
+    invoke DrawBoardSelection, ADDR gameData, NULL, RESULT_OK
+    cmp layoutReady, 0
+    je reportReady
+    mov edi, footerY
+    xor esi, esi
+    xor ebx, ebx
+nextResult:
+    cmp ebx, testCount
+    jae waitPrompt
+    invoke PrintAt, esi, edi, COLOR_TEXT, testPrefixes[ebx*TYPE DWORD]
+    invoke PrintAt, eax, edi, COLOR_TEXT, testNames[ebx*TYPE DWORD]
+    cmp testNames[ebx*TYPE DWORD], OFFSET pathText
+    jne advanceResult
+    cmp failedPath, 0
+    je advanceResult
+    invoke PrintAt, eax, edi, COLOR_TEXT, ADDR pathCaseText
+    cmp failedPath, 10
+    jae printPathNumber
+    invoke PutNumberAt, eax, edi, COLOR_TEXT, 0
+printPathNumber:
+    invoke PutNumberAt, eax, edi, COLOR_TEXT, failedPath
+advanceResult:
+    mov esi, eax
+    inc ebx
+    test ebx, TESTS_PER_ROW - 1
+    jnz nextResult
+    xor esi, esi
+    inc edi
+    jmp nextResult
+waitPrompt:
+    invoke PrintAt, esi, edi, COLOR_TEXT, ADDR waitText
+reportReady:
+    call PresentFrame
+    ret
+DrawTestReport ENDP
+
+; RunBoardTests - run all self-test groups, then wait for a key
+; in:  none
+; out: none
+; clobbers: eax, ecx, edx, flags
+RunBoardTests PROC
+    mov testCount, 0
     ; groups are independent: a failure does not stop the rest
     call TestGameReset
     invoke ReportBoardTest, OFFSET resetText, eax
@@ -1145,7 +1201,6 @@ RunBoardTests PROC USES ebx
     invoke ReportBoardTest, OFFSET restartText, eax
     call TestNetCodec
     invoke ReportBoardTest, OFFSET codecText, eax
-    call Crlf
     call TestGoalRows
     invoke ReportBoardTest, OFFSET goalText, eax
     call TestAnchors
@@ -1154,7 +1209,6 @@ RunBoardTests PROC USES ebx
     invoke ReportBoardTest, OFFSET ownerText, eax
     call TestFourWins
     invoke ReportBoardTest, OFFSET winsText, eax
-    call Crlf
     call TestMoves
     invoke ReportBoardTest, OFFSET moveText, eax
     call TestJumps
@@ -1162,21 +1216,8 @@ RunBoardTests PROC USES ebx
     call TestWalls
     invoke ReportBoardTest, OFFSET wallText, eax
     call TestPaths
-    mov ebx, edx                ; keep the first failing case across ReportBoardTest
+    mov failedPath, edx
     invoke ReportBoardTest, OFFSET pathText, eax
-    test ebx, ebx
-    jz pathsReported
-    mov edx, OFFSET pathCaseText
-    call WriteString
-    cmp ebx, 10
-    jae printPathNumber
-    mov al, '0'
-    call WriteChar
-printPathNumber:
-    mov eax, ebx
-    call WriteDec
-pathsReported:
-    call Crlf
     call TestFourPlayerSetup
     invoke ReportBoardTest, OFFSET fourText, eax
     call TestCrowdJumps
@@ -1185,6 +1226,32 @@ pathsReported:
     invoke ReportBoardTest, OFFSET actionText, eax
     call TestFourWalls
     invoke ReportBoardTest, OFFSET roundText, eax
-    call Crlf
+    call TestBuffer
+    invoke ReportBoardTest, OFFSET bufferText, eax
+    call TestRenderer
+    invoke ReportBoardTest, OFFSET renderText, eax
+
+    ; TestRenderer changed the layout. Refresh it from the real console.
+    mov frameValid, 0
+    call RefreshLayout
+presentTests:
+    call DrawTestReport
+waitForTestKey:
+    call ReadKeyEvent
+    cmp eax, CMD_INPUT_ERROR
+    je testsDone
+    cmp al, 27
+    je testsDone
+    cmp eax, KEY_RESIZE
+    je checkReportSize
+    call IsBoardVisible
+    test eax, eax
+    jnz testsDone
+checkReportSize:
+    call RefreshLayout
+    test eax, eax
+    jnz presentTests
+    jmp waitForTestKey
+testsDone:
     ret
 RunBoardTests ENDP

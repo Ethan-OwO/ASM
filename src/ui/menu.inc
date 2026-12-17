@@ -17,29 +17,36 @@
 ; in:  none
 ; out: EAX = MODE_LOCAL_2P, MODE_LOCAL_4P, MODE_ONLINE or MODE_QUIT
 ; clobbers: eax, ecx, edx, flags
-ShowMainMenu PROC
-    mov eax, COLOR_TEXT
-    call SetTextColor
-    call Clrscr
+ShowMainMenu PROC USES ebx
+    call RefreshLayout
+drawMenu:
+    call ClearBackBuffer
     invoke PrintAt, MENU_X, MENU_Y, COLOR_TITLE, ADDR menuTitle
     invoke PrintAt, MENU_X, MENU_Y + 2, COLOR_TEXT, ADDR menuLocal2
     invoke PrintAt, MENU_X, MENU_Y + 3, COLOR_TEXT, ADDR menuLocal4
     invoke PrintAt, MENU_X, MENU_Y + 4, COLOR_TEXT, ADDR menuOnline
     invoke PrintAt, MENU_X, MENU_Y + 6, COLOR_TEXT, ADDR menuQuit
+    call PresentFrame
 readMenuKey:
     call ReadKeyEvent
-    cmp al, '1'
+    cmp eax, CMD_INPUT_ERROR
+    je pickQuit
+    mov ebx, eax
+    call RefreshLayout
+    cmp bl, '1'
     je pickLocal2
-    cmp al, '2'
+    cmp bl, '2'
     je pickLocal4
-    cmp al, '3'
+    cmp bl, '3'
     je pickOnline
-    cmp al, 'q'
+    cmp bl, 'q'
     je pickQuit
-    cmp al, 'Q'
+    cmp bl, 'Q'
     je pickQuit
-    cmp al, 27                  ; Esc
+    cmp bl, 27                  ; Esc
     je pickQuit
+    test eax, eax
+    jnz drawMenu
     jmp readMenuKey
 pickLocal2:
     mov eax, MODE_LOCAL_2P
@@ -51,83 +58,83 @@ pickOnline:
     mov eax, MODE_ONLINE
     ret
 pickQuit:
-    mov eax, COLOR_TEXT
-    call SetTextColor
-    call Clrscr
     mov eax, MODE_QUIT
     ret
 ShowMainMenu ENDP
 
-; ShowPauseMenu - show pause prompt at the footer and wait for N, M, Q or Esc
-; in:  none
-; out: EAX = CMD_NEW_GAME (local games only), CMD_MAIN_MENU, CMD_QUIT or CMD_CANCEL
+; ShowMatchMenu - keep the pause or winner prompt in the same frame as the board
+; in:  pGame (read only), pSel (selection to keep on screen, or NULL), menuKind (MENU_PAUSE / MENU_GAME_OVER)
+; out: EAX = CMD_NEW_GAME (local games only), CMD_MAIN_MENU, CMD_QUIT or CMD_CANCEL (pause only: resume)
 ; clobbers: eax, ecx, edx, flags
-ShowPauseMenu PROC USES ebx esi edi
-    call GetTextColor
-    movzx edi, al
+ShowMatchMenu PROC USES ebx esi, pGame:PTR GameState, pSel:PTR SelectionState, menuKind:DWORD
+drawMatchMenu:
+    invoke DrawBoardSelection, pGame, pSel, RESULT_OK
+    cmp layoutReady, 0
+    je presentMenu
+    mov ebx, footerY
+    inc ebx
+    cmp menuKind, MENU_GAME_OVER
+    je showWinner
     mov esi, OFFSET pausePrompt
     cmp netSeat, NO_PLAYER
     je pausePromptReady
     mov esi, OFFSET pauseOnline
 pausePromptReady:
-    invoke PrintAt, ORIGIN_X, footerY, COLOR_TEXT, ADDR clearFooterLine
     invoke PrintAt, ORIGIN_X, footerY, COLOR_TITLE, ADDR pauseTitle
-    mov ebx, footerY
-    inc ebx
-    invoke PrintAt, ORIGIN_X, ebx, COLOR_TEXT, ADDR clearFooterLine
     invoke PrintAt, ORIGIN_X, ebx, COLOR_TEXT, esi
-    mov eax, edi
-    call SetTextColor
-readPauseKey:
-    call ReadCommand
-    cmp eax, CMD_NEW_GAME
-    je pauseNewGame
-    cmp eax, CMD_MAIN_MENU
-    je pauseDone
-    cmp eax, CMD_QUIT
-    je pauseDone
-    cmp eax, CMD_CANCEL
-    je pauseDone
-    jmp readPauseKey
-pauseNewGame:
-    cmp netSeat, NO_PLAYER
-    jne readPauseKey
-pauseDone:
-    ret
-ShowPauseMenu ENDP
-
-; ShowGameOverMenu - show winner and post-game options at the footer
-; in:  winnerId (active player)
-; out: EAX = CMD_NEW_GAME (local games only), CMD_MAIN_MENU or CMD_QUIT
-; clobbers: eax, ecx, edx, flags
-ShowGameOverMenu PROC USES ebx esi edi, winnerId:DWORD
-    call GetTextColor
-    movzx edi, al
+    jmp presentMenu
+showWinner:
     mov esi, OFFSET gameOverPrompt
     cmp netSeat, NO_PLAYER
-    je gameOverPromptReady
+    je winnerPromptReady
     mov esi, OFFSET gameOverOnline
-gameOverPromptReady:
-    invoke PrintAt, ORIGIN_X, footerY, COLOR_TEXT, ADDR clearFooterLine
-    invoke DrawPlayerBanner, ORIGIN_X, footerY, winnerId, ADDR winnerLabel
-    mov ebx, footerY
-    inc ebx
-    invoke PrintAt, ORIGIN_X, ebx, COLOR_TEXT, ADDR clearFooterLine
+winnerPromptReady:
+    mov edx, pGame
+    invoke DrawPlayerBanner, ORIGIN_X, footerY, [edx].GameState.winner, ADDR winnerLabel
     invoke PrintAt, ORIGIN_X, ebx, COLOR_TEXT, esi
-    mov eax, edi
-    call SetTextColor
-readGameOverKey:
+presentMenu:
+    call PresentFrame
+readMatchKey:
     call ReadCommand
+    cmp eax, CMD_INPUT_ERROR
+    je menuInputFailed
+    mov ebx, eax
+    call IsBoardVisible
+    test eax, eax
+    jz menuHidden
+    call RefreshLayout
+    cmp layoutReady, 0
+    je drawMatchMenu
+    mov eax, ebx
     cmp eax, CMD_NEW_GAME
-    je gameOverNewGame
+    je checkNewGame
     cmp eax, CMD_MAIN_MENU
-    je gameOverDone
+    je matchMenuDone
     cmp eax, CMD_QUIT
-    je gameOverDone
-    jmp readGameOverKey
-gameOverNewGame:
-    cmp netSeat, NO_PLAYER
-    jne readGameOverKey
-gameOverDone:
+    je matchMenuDone
+    cmp eax, CMD_CANCEL
+    jne checkMenuResize
+    cmp menuKind, MENU_PAUSE
+    jne checkMenuResize
+matchMenuDone:
     ret
-ShowGameOverMenu ENDP
+checkNewGame:
+    ; online: a new game would need every player to agree, so N does nothing
+    cmp netSeat, NO_PLAYER
+    je matchMenuDone
+    jmp checkMenuResize
+menuHidden:
+    cmp ebx, CMD_CANCEL
+    jne retryMenu
+    mov eax, CMD_MAIN_MENU
+    ret
+retryMenu:
+    call RefreshLayout
+checkMenuResize:
+    cmp frameValid, 0
+    je drawMatchMenu
+    jmp readMatchKey
+menuInputFailed:
+    mov eax, CMD_QUIT
+    ret
+ShowMatchMenu ENDP
