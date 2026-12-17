@@ -32,7 +32,7 @@ __pycache__/
 /tmp/
 /temp/
 
-# 參考錄影、PDF 與擷取用暫存資料，不進版本控制。
+# PDF 與影片等大檔不進版本控制。
 *.[Pp][Dd][Ff]
 *.[Mm][Pp]4
 *.[Mm][Oo][Vv]
@@ -40,5 +40,3 @@ __pycache__/
 *.[Aa][Vv][Ii]
 *.[Mm][Kk][Vv]
 *.[Ww][Ee][Bb][Mm]
-/frames/
-/output/

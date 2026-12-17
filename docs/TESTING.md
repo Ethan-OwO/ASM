@@ -1,6 +1,6 @@
 # 測試
 
-**只認 Windows 實機結果。** 其他平台、模擬器或不在 repo 裡的工具跑出的結果不算。
+以下步驟都在 Windows 上執行。自測與 relay 測試之外的項目需要手動操作，實測結果記在 PR 說明。
 
 ## 建置與自測
 
@@ -22,7 +22,7 @@ Moves、Jumps、Walls 涵蓋 T05–T08、T10–T12、T16 的移動部分及 T24�
 
 四行結果後應顯示 `WaitMsg`。`RUN_BOARD_TESTS EQU 0` 時略過全部自測與這次等待，直接進主選單。若其他測試群組失敗，可在 `tests/board_tests.inc` 對應的 `xxxFailed` 標籤設中斷點。
 
-## BFS 自測（Phase 4A）
+## BFS 自測
 
 `RunBoardTests` 在 Walls 後呼叫 [TestPaths](../tests/path_tests.inc)，由 `ReportBoardTest` 印出 `[PASS] BFS` 或 `[FAIL] BFS`。失敗時會接著印出首個失敗的編號，例如 `[FAIL] BFS B09`，其後仍會執行四人設定、跳躍及動作測試。WinDbg 可在 `pathsFailed` 查看 EBX。`TestPaths` 回傳時，EDX 為失敗編號，成功則為 0。
 
@@ -57,9 +57,7 @@ B09、B10、B15、B16 都呼叫 `TestPathCandidate`。它備份 `SIZEOF GameStat
 2. 在 `noPath` 返回前核對 `head = tail = 81`。`cellQueue[0..80]` 應各含一個不同格號，`visited[0..80]` 應全為 1。沒有寫入索引 81。
 3. 此次刻意抑制終點，B01 會失敗。取消中斷點並重新啟動才能記錄一般驗收結果。
 
-**Windows 實機狀態**　`6189a06` 以課程 ML 6.11／LINK 5.10 建置無錯誤、無警告，16 組自測（含 B01–B16）全部通過。滿容量除錯尚待驗證。
-
-## 規則驗收案例（Phase 3–4 寫完後跑）
+## 規則驗收案例
 
 | 編號 | 局面 | 預期 |
 |---|---|---|

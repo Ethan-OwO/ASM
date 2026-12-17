@@ -1,4 +1,4 @@
-; Input: keys -> GameAction (Phase 5).
+; Input: keys -> GameAction.
 ; May change UI selection state only (cursor, mode, wall kind), never the real game.
 ;
 ; ReadLocalAction is the only entry point and its interface is fixed:
