@@ -148,6 +148,12 @@ NET_HOST_MAX        EQU 63      ; server name or address typed in the online men
 NET_ROOM_MAX        EQU 8       ; room code: 1..8 letters or digits
 NET_POLL_MS         EQU 50      ; how long one wait for network data may block the key check
 
+; Online lobby steps (JoinOnlineGame); DrawLobby shows every line up to the current one
+LOBBY_PLAYERS       EQU 0       ; asking for the player count
+LOBBY_SERVER        EQU 1       ; typing the server
+LOBBY_ROOM          EQU 2       ; typing the room code
+LOBBY_JOIN          EQU 3       ; connecting or waiting for the room to fill
+
 IF CELL_COUNT GT 100
     .ERR <Move messages carry the cell number as two decimal digits>
 ENDIF
