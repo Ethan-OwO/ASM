@@ -118,7 +118,7 @@ Main → Menu
 - Pathfinding 忽略對手佔位（棋子會移動，牆不會）。終點一律用 `IsGoalCell(playerId, cell)` 判斷，不寫死列號。
 - Input 只改介面選取狀態 `SelectionState`；Renderer 只讀（可呼叫 Rules 的唯讀查詢繪製提示與預覽）。
 
-## 4. BFS 路徑搜尋（Phase 4A）
+## 4. BFS 路徑搜尋
 
 `HasPathToGoal(pWalls:PTR BYTE, startCell:DWORD, playerId:DWORD)` 只讀呼叫端提供的 `WALL_COUNT` 個方向位元組，可傳入正式 `wallAt` 或候選副本。`EAX = 1` 表示能走到該玩家的目標邊，`EAX = 0` 表示無路、空指標、格號或玩家代號越界。呼叫端負責提供有效且足夠長的牆表。
 
@@ -171,7 +171,7 @@ flowchart TD
 
 每格只入列一次，每次出列最多檢查四個方向，時間為 **O(V + E)**，額外空間為 **O(V)**。V 是棋格數，E 是可通行的相鄰邊數。
 
-## 4.1 Rules 介面
+## 5. Rules 介面
 
 | 程序 | 參數 | 回傳 EAX |
 |---|---|---|
@@ -182,7 +182,7 @@ flowchart TD
 
 錯誤碼定義在 `config.inc`。Rules 全部唯讀；提交（寫牆、扣牆、移動）由 GameManager 在驗證通過後做。玩家編號超出 `playerCount` 回傳 `ERR_BAD_PLAYER`。
 
-## 4.2 GameManager 與主迴圈
+## 6. GameManager 與主迴圈
 
 | 程序 | 參數 | 回傳 EAX |
 |---|---|---|
@@ -207,27 +207,6 @@ flowchart TD
 - 可走提示只在移動模式由 `DrawSelection` 畫出，放牆模式不顯示。
 - 視窗太小時 `DrawBoard` 清畫面後只印提示，`IsBoardVisible` 回傳 0；`ReadLocalAction` 此時不接受遊戲按鍵，任一鍵重畫（放大視窗後即恢復），`Esc` 回主選單。棋盤畫著時，每次按鍵前先用 `FitsWindow` 重查視窗大小；視窗剛被縮小時，這一鍵不生效，只重畫成提示。
 - 小版面以變色保留游標下的棋子或 `[]`。非法預覽以紅色標示，已放的牆優先顯示，左側與上方另標出錨點和方向。
-
-## 5. 操作（Phase 5–6）
-
-| 模式 | 按鍵 |
-|---|---|
-| 移動 | WASD / 方向鍵選格、Enter 確認、F 進入放牆、Esc 暫停 |
-| 放牆 | WASD / 方向鍵移動錨點、R 旋轉、Enter 確認、Esc 取消 |
-| 暫停 / 結束 | N 新局、M 主選單、Q 離開（暫停時另支援 Esc 繼續） |
-
-## 6. 開發階段
-
-| 階段 | 內容 | 狀態 |
-|---|---|---|
-| 2 | 資料結構、棋盤查詢、靜態預覽、自測 | Windows 自測通過 |
-| 3 | 移動、跳躍、換手、判勝 | Windows 自測通過 |
-| 4A | BFS 與候選牆路徑檢查 | Windows 自測通過（B01–B16） |
-| 4B | 放牆幾何與正式提交 | Windows 自測通過 |
-| 5 | 鍵盤、預覽、提示與錯誤回饋 | Windows 已實玩移動、放牆、錯誤訊息；介面驗收表其餘項目待驗 |
-| 6 | 選單、暫停、重開、結束畫面 | Windows 已實玩選單、暫停、離開；重開與結束畫面待驗 |
-| 4P | 本機四人與模式切換 | Windows 自測通過、可開局；四人實玩待驗 |
-| Online | relay、Winsock、大廳、遠端動作來源 | relay 單元測試通過；Windows 實測見 PR |
 
 ## 7. 連線版
 
@@ -268,13 +247,13 @@ Relay 只轉發剛好 3 個字元的行，保護固定長度的框架。開局�
 
 ### Winsock
 
-課程工具包（`C:\masm611`）沒有 `ws2_32.lib`，用 `INCLUDELIB ws2_32.lib` 的話 `make.bat` 的 LINK 會失敗（LNK1104）。所以 `NetLoadWinsock` 在第一次連線時用 `LoadLibraryA("ws2_32.dll")` 載入，再用 `GetProcAddress` 依序取得 `WSAStartup`、`gethostbyname`、`socket`、`connect`、`send`、`recv`、`select`、`closesocket` 的位址，存進以 `TYPEDEF PROTO` 宣告型別的函式指標（`wsStartup`、`wsSend`…）。`INVOKE` 一個「指向原型的指標」時 MASM 照樣檢查參數並產生 `call DWORD PTR [ptr]`，所以呼叫端寫法和一般 API 一樣。只需要 `kernel32.lib`，`make.bat` 不用改。
+課程提供的 MASM 6.11 工具包沒有 `ws2_32.lib`，用 `INCLUDELIB ws2_32.lib` 的話 `make.bat` 的 LINK 會失敗（LNK1104）。所以 `NetLoadWinsock` 在第一次連線時用 `LoadLibraryA("ws2_32.dll")` 載入，再用 `GetProcAddress` 依序取得 `WSAStartup`、`gethostbyname`、`socket`、`connect`、`send`、`recv`、`select`、`closesocket` 的位址，存進以 `TYPEDEF PROTO` 宣告型別的函式指標（`wsStartup`、`wsSend`…）。`INVOKE` 一個「指向原型的指標」時 MASM 照樣檢查參數並產生 `call DWORD PTR [ptr]`，所以呼叫端寫法和一般 API 一樣。只需要 `kernel32.lib`，`make.bat` 不用改。
 
 - `sockaddr_in` 的 port 要 big-endian（網路位元組順序），x86 是 little-endian，所以 `xchg al, ah` 就是 `htons`。
 - `gethostbyname` 同時接受網域名稱與 `34.1.2.3` 這種位址，回傳的位址已經是網路位元組順序。
 - `fd_set` 只放一個 socket（`NetSocketSet`），`select` 只讀 `fd_count` 個項目。
 
-### 已知限制（v1）
+### 已知限制
 
 - 沒有斷線重連、沒有「再來一局」。
 - `connect` 是阻塞呼叫，伺服器不存在時要等 Windows 的連線逾時（約 20 秒）。
