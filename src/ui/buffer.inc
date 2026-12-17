@@ -1,12 +1,14 @@
 ; The course SmallWin.inc supplies the other console types and prototypes.
 IFNDEF CHAR_INFO
 CHAR_INFO STRUCT
-    glyphWord   WORD ?      ; ANSI byte and a zero byte occupy the WCHAR union
+    glyphWord   WORD ?      ; UTF-16 code unit; ASCII text is its byte with a zero high byte
     attributes  WORD ?
 CHAR_INFO ENDS
 ENDIF
-IFNDEF WriteConsoleOutputA
-WriteConsoleOutputA PROTO STDCALL, hOutput:HANDLE, pCells:PTR CHAR_INFO,
+; The W version, so the frame can hold the half-block characters of the pawns. Under
+; code page 950 the A version would read those as Big5 bytes.
+IFNDEF WriteConsoleOutputW
+WriteConsoleOutputW PROTO STDCALL, hOutput:HANDLE, pCells:PTR CHAR_INFO,
     sourceSize:COORD, sourceOrigin:COORD, pRegion:PTR SMALL_RECT
 ENDIF
 IFNDEF GetConsoleTitleA
@@ -24,7 +26,25 @@ ENDIF
 IFNDEF SetConsoleWindowInfo
 SetConsoleWindowInfo PROTO STDCALL, hOutput:HANDLE, isAbsolute:DWORD, pWindow:PTR SMALL_RECT
 ENDIF
-IF (SIZEOF CHAR_INFO NE 4) OR (SIZEOF COORD NE 4) OR (SIZEOF SMALL_RECT NE 8)
+; CONSOLE_SCREEN_BUFFER_INFOEX (Vista and later). Its two functions are looked up in
+; kernel32.dll at run time because the course Kernel32.lib predates them.
+ConsoleInfoEx STRUCT
+    exSize          DWORD ?     ; cbSize, must be SIZEOF ConsoleInfoEx
+    exBufferSize    COORD <>
+    exCursor        COORD <>
+    exAttributes    WORD ?
+    exWindow        SMALL_RECT <>
+    exMaxWindow     COORD <>
+    exPopup         WORD ?
+    exFullscreen    DWORD ?
+    exColors        DWORD 16 DUP(?)     ; COLORREF per attribute colour 0-15
+ConsoleInfoEx ENDS
+ConsoleInfoExProc TYPEDEF PROTO :HANDLE, :PTR ConsoleInfoEx
+PConsoleInfoEx    TYPEDEF PTR ConsoleInfoExProc
+IFNDEF GetEnvironmentVariableA
+GetEnvironmentVariableA PROTO STDCALL, pName:PTR BYTE, pValue:PTR BYTE, valueSize:DWORD
+ENDIF
+IF (SIZEOF CHAR_INFO NE 4) OR (SIZEOF COORD NE 4) OR (SIZEOF SMALL_RECT NE 8) OR (SIZEOF ConsoleInfoEx NE 96)
     .ERR <Unexpected console structure size>
 ENDIF
 
@@ -53,6 +73,37 @@ BLANK_CELL EQU (COLOR_TEXT SHL 16) + ' '
     dirtyRight      DWORD 0
     dirtyBottom     DWORD 0
     bufferSize      COORD <BUFFER_WIDTH, BUFFER_HEIGHT>
+    ; COLOR_TILE once the palette holds the tile grey, else plain grey tiles
+    tileInk         DWORD COLOR_TILE_PLAIN
+    grooveInk       DWORD COLOR_GROOVE_PLAIN
+    ; 1 in Windows Terminal. Classic conhost under code page 950 draws the half-block
+    ; characters with a CJK font (wrong width and height), so pawns stay plain blocks there.
+    halfBlocksOk    DWORD 0
+    wtSessionName   BYTE "WT_SESSION",0
+    ; entries changed by SetBoardPalette and their new colours
+    paletteSlots    DWORD TILE_SLOT, GROOVE_SLOT, red, blue, brown, magenta
+    paletteColors   DWORD RGB_TILE, RGB_GROOVE, RGB_EDGE_P1, RGB_EDGE_P2, RGB_EDGE_P3, RGB_EDGE_P4
+    savedPalette    DWORD 16 DUP(0)
+    getInfoEx       PConsoleInfoEx 0
+    setInfoEx       PConsoleInfoEx 0
+    paletteChanged  DWORD 0
+    kernelName      BYTE "kernel32.dll",0
+    getInfoExName   BYTE "GetConsoleScreenBufferInfoEx",0
+    setInfoExName   BYTE "SetConsoleScreenBufferInfoEx",0
+    ; Windows Terminal keeps its own palette and ignores the console API, so the same
+    ; change is also sent as VT sequences: OSC 4 sets an entry, OSC 104 resets it.
+    ; VT numbers colours in RGB bit order (1 red, 4 blue), the console in BGR order
+    ; (1 blue, 4 red): console green 2, cyan 3, red 4, blue 1, brown 6, magenta 5
+    ; are VT 2, 6, 1, 4, 3, 5.
+    boardColorSeq   BYTE 1Bh, "]4;2;rgb:44/44/44", 1Bh, 5Ch, 1Bh, "]4;6;rgb:2e/2e/2e", 1Bh, 5Ch
+                    BYTE 1Bh, "]4;1;rgb:64/28/28", 1Bh, 5Ch
+                    BYTE 1Bh, "]4;4;rgb:26/34/6e", 1Bh, 5Ch, 1Bh, "]4;3;rgb:5e/50/20", 1Bh, 5Ch
+                    BYTE 1Bh, "]4;5;rgb:54/2a/60", 1Bh, 5Ch
+    BOARD_COLOR_LEN EQU $ - boardColorSeq   ; SIZEOF counts only the first line
+    boardResetSeq   BYTE 1Bh, "]104;2", 1Bh, 5Ch, 1Bh, "]104;6", 1Bh, 5Ch, 1Bh, "]104;1", 1Bh, 5Ch
+                    BYTE 1Bh, "]104;4", 1Bh, 5Ch
+                    BYTE 1Bh, "]104;3", 1Bh, 5Ch, 1Bh, "]104;5", 1Bh, 5Ch
+    BOARD_RESET_LEN EQU $ - boardResetSeq
 
 .code
 ; InitializeRenderer - save console settings, set the title and size, request resize events, hide the cursor
@@ -78,6 +129,23 @@ InitializeRenderer PROC
     invoke GetConsoleTitleA, ADDR savedTitle, SIZEOF savedTitle
     mov titleSaved, eax
     invoke SetWindowTitle, ADDR appTitle
+    ; before FitConsoleWindow: setting the palette also rewrites the window rectangle
+    ; the API first: it saves the entry before the VT sequence (which conhost obeys too)
+    ; overwrites it, so the exit can put the original back
+    ; Windows Terminal sets WT_SESSION for the programs it starts
+    invoke GetEnvironmentVariableA, ADDR wtSessionName, 0, 0
+    test eax, eax
+    jz terminalKnown
+    mov halfBlocksOk, 1
+terminalKnown:
+    invoke SetBoardPalette, 0
+    test eax, eax
+    jz paletteReady
+    mov tileInk, COLOR_TILE
+    mov grooveInk, COLOR_GROOVE
+    mov paletteChanged, 1
+paletteReady:
+    invoke SendTerminalSequence, ADDR boardColorSeq, BOARD_COLOR_LEN
     call FitConsoleWindow
     ; If resize events are unavailable, the next key still checks the viewport.
     invoke GetConsoleMode, inputHandle, ADDR savedInputMode
@@ -107,6 +175,85 @@ noConsole:
     xor eax, eax
     ret
 InitializeRenderer ENDP
+
+; SetBoardPalette - write the board colours into this console's palette, or put it back
+; in:  restoring (0 = save the palette and set the board colours, else restore the saved one)
+; out: EAX = 1 changed, 0 not available
+; clobbers: eax, ecx, edx, flags
+SetBoardPalette PROC USES ebx esi edi, restoring:DWORD
+    LOCAL info:ConsoleInfoEx
+
+    invoke LoadLibraryA, ADDR kernelName
+    test eax, eax
+    jz noPalette
+    mov ebx, eax
+    invoke GetProcAddress, ebx, ADDR getInfoExName
+    test eax, eax
+    jz noPalette
+    mov getInfoEx, eax
+    invoke GetProcAddress, ebx, ADDR setInfoExName
+    test eax, eax
+    jz noPalette
+    mov setInfoEx, eax
+    mov info.exSize, SIZEOF ConsoleInfoEx
+    invoke getInfoEx, outputHandle, ADDR info
+    test eax, eax
+    jz noPalette
+    cld
+    lea esi, info.exColors
+    mov edi, OFFSET savedPalette
+    cmp restoring, 0
+    je savePalette
+    xchg esi, edi
+    mov ecx, LENGTHOF savedPalette
+    rep movsd
+    jmp writePalette
+savePalette:
+    mov ecx, LENGTHOF savedPalette
+    rep movsd
+    xor ecx, ecx
+nextSlot:
+    mov edx, paletteSlots[ecx*TYPE DWORD]
+    mov eax, paletteColors[ecx*TYPE DWORD]
+    mov info.exColors[edx*TYPE DWORD], eax
+    inc ecx
+    cmp ecx, PALETTE_SLOTS
+    jb nextSlot
+writePalette:
+    ; Get reports an inclusive window rectangle but Set reads it as exclusive, so the
+    ; window would lose a row and a column without this
+    inc info.exWindow.Right
+    inc info.exWindow.Bottom
+    invoke setInfoEx, outputHandle, ADDR info
+    test eax, eax
+    jz noPalette
+    mov eax, 1
+    ret
+noPalette:
+    xor eax, eax
+    ret
+SetBoardPalette ENDP
+
+; SendTerminalSequence - write a VT control sequence, with VT processing on just for it
+; in:  pSeq, seqLength
+; out: none (nothing is written when the console has no VT support)
+; clobbers: eax, ecx, edx, flags
+SendTerminalSequence PROC, pSeq:PTR BYTE, seqLength:DWORD
+    LOCAL outMode:DWORD, written:DWORD
+
+    invoke GetConsoleMode, outputHandle, ADDR outMode
+    test eax, eax
+    jz sequenceDone
+    mov eax, outMode
+    or eax, ENABLE_VT_OUTPUT
+    invoke SetConsoleMode, outputHandle, eax
+    test eax, eax
+    jz sequenceDone
+    invoke WriteConsole, outputHandle, pSeq, seqLength, ADDR written, 0
+    invoke SetConsoleMode, outputHandle, outMode
+sequenceDone:
+    ret
+SendTerminalSequence ENDP
 
 ; SetWindowTitle - change the text in the console window's title bar
 ; in:  pText (zero-terminated ASCII)
@@ -403,7 +550,7 @@ widthClipped:
 heightClipped:
     mov eax, ink
     shl eax, 16
-    mov al, BYTE PTR glyph
+    mov ax, WORD PTR glyph     ; an ASCII character or a UTF-16 code unit
     cld
 paintStripe:
     mov edx, edi
@@ -452,7 +599,7 @@ bottomReady:
     mov region.Bottom, ax
     mov ebx, DWORD PTR region.Left
     mov esi, DWORD PTR region.Right
-    invoke WriteConsoleOutputA, outputHandle, ADDR backBuffer, bufferSize, sourceOrigin, ADDR region
+    invoke WriteConsoleOutputW, outputHandle, ADDR backBuffer, bufferSize, sourceOrigin, ADDR region
     test eax, eax
     jz incompleteBlock
     cmp ebx, DWORD PTR region.Left
@@ -620,6 +767,11 @@ restoreCursor:
     je restoreInput
     invoke SetConsoleCursorInfo, outputHandle, ADDR savedCursor
 restoreInput:
+    invoke SendTerminalSequence, ADDR boardResetSeq, BOARD_RESET_LEN
+    cmp paletteChanged, 0
+    je restoreMode
+    invoke SetBoardPalette, 1
+restoreMode:
     cmp modeChanged, 0
     je shutdownDone
     invoke SetConsoleMode, inputHandle, savedInputMode
