@@ -5,6 +5,13 @@
 ;
 ;   menu 3 -> JoinOnlineGame (player count, server, room) -> JOIN -> wait for S<seat><count>
 ;   during the match, SOURCE_REMOTE seats -> ReadRemoteAction -> GameAction
+IFNDEF GetTickCount
+GetTickCount PROTO STDCALL
+ENDIF
+IFNDEF Sleep
+Sleep PROTO STDCALL, milliseconds:DWORD
+ENDIF
+
 .data
     onlineTitle     BYTE "CROSSGRID  ONLINE",0
     askPlayersText  BYTE "Players (2 or 4, Esc: back): ",0
@@ -26,6 +33,24 @@
     refusedText     BYTE "The server refused to start the game.",0
     serverGoneText  BYTE "The server closed the connection.",0
     waitTurnText    BYTE "Waiting for the other player...   Esc  Pause",0
+    waitForText     BYTE "Waiting for ",0
+    waitTailText    BYTE "s    Esc  Pause",0
+    spinnerGlyphs   BYTE "|/-", 5Ch     ; 5Ch is a backslash
+    introRoomText   BYTE "Room ",0
+    introFullText   BYTE " is full. The match is starting.",0
+    introSeatText   BYTE "You are     ",0
+    introGoalText   BYTE "Your goal   reach the ",0
+    introFirstText  BYTE "First turn  ",0
+    introYouText    BYTE "(you)",0
+    introSkipText   BYTE "Press any key to start now.",0
+    edgeTop         BYTE "top edge",0
+    edgeRight       BYTE "right edge",0
+    edgeBottom      BYTE "bottom edge",0
+    edgeLeft        BYTE "left edge",0
+    edgeBySide      DWORD OFFSET edgeTop, OFFSET edgeRight, OFFSET edgeBottom, OFFSET edgeLeft  ; DIR_*
+    ; the room code is copied right after the prefix, so the two read as one title string
+    roomTitle       BYTE "CROSSGRID - Room "
+    roomTitleCode   BYTE NET_ROOM_MAX + 1 DUP(0)
     peerLeftText    BYTE "A player left the match. Press any key.",0
     lostText        BYTE "Connection to the server lost. Press any key.",0
     desyncText      BYTE "Out of sync with the other players. Press any key.",0
@@ -323,6 +348,55 @@ serverGone:
     ret
 WaitForStart ENDP
 
+; ShowSeatIntro - show your seat, colour and goal for a moment before the first turn
+; in:  none (netSeat, roomInput)
+; out: none
+; clobbers: eax, ecx, edx, flags
+ShowSeatIntro PROC USES ebx
+    LOCAL shownAt:DWORD
+
+    ; an action that arrives meanwhile simply waits in the socket buffer
+    invoke GetTickCount
+    mov shownAt, eax
+    mov ebx, netSeat
+drawIntro:
+    call ClearBackBuffer
+    invoke PrintAt, MENU_X, MENU_Y, COLOR_TITLE, ADDR onlineTitle
+    invoke PrintAt, MENU_X, MENU_Y + 2, COLOR_TEXT, ADDR introRoomText
+    invoke PrintAt, eax, MENU_Y + 2, COLOR_TEXT, ADDR roomInput
+    invoke PrintAt, eax, MENU_Y + 2, COLOR_TEXT, ADDR introFullText
+    invoke PrintAt, MENU_X, MENU_Y + 4, COLOR_TEXT, ADDR introSeatText
+    invoke PrintAt, eax, MENU_Y + 4, playerInk[ebx*TYPE DWORD], playerNames[ebx*TYPE DWORD]
+    invoke PrintAt, MENU_X, MENU_Y + 5, COLOR_TEXT, ADDR introGoalText
+    mov ecx, goalSideTable[ebx*TYPE DWORD]
+    invoke PrintAt, eax, MENU_Y + 5, playerInk[ebx*TYPE DWORD], edgeBySide[ecx*TYPE DWORD]
+    invoke PrintAt, MENU_X, MENU_Y + 6, COLOR_TEXT, ADDR introFirstText
+    invoke PrintAt, eax, MENU_Y + 6, playerInk[FIRST_PLAYER*TYPE DWORD], playerNames[FIRST_PLAYER*TYPE DWORD]
+    cmp ebx, FIRST_PLAYER
+    jne introHint
+    invoke PrintAt, eax, MENU_Y + 6, COLOR_TEXT, ADDR introYouText
+introHint:
+    invoke PrintAt, MENU_X, MENU_Y + 8, COLOR_MUTED, ADDR introSkipText
+    call PresentFrame
+waitIntro:
+    call PeekKeyEvent
+    cmp eax, KEY_RESIZE
+    je introResized
+    test eax, eax
+    jnz introDone               ; the key is used up here, so it cannot move a pawn
+    invoke GetTickCount
+    sub eax, shownAt            ; unsigned difference: still right after the 49-day wrap
+    cmp eax, INTRO_MS
+    jae introDone
+    invoke Sleep, INTRO_POLL_MS
+    jmp waitIntro
+introResized:
+    call RefreshLayout
+    jmp drawIntro
+introDone:
+    ret
+ShowSeatIntro ENDP
+
 ; JoinOnlineGame - ask for player count, server and room, connect, and wait for the game to start
 ; in:  none
 ; out: EAX = player count (connected, netSeat set), or 0 to go back to the main menu
@@ -438,6 +512,13 @@ joinSent:
     invoke WaitForStart, lobbyPlayers
     test eax, eax
     jz joinCancelled
+    mov esi, OFFSET roomInput
+    mov edi, OFFSET roomTitleCode
+    mov ecx, SIZEOF roomInput
+    cld
+    rep movsb
+    invoke SetWindowTitle, ADDR roomTitle
+    call ShowSeatIntro
     mov eax, lobbyPlayers
     ret
 joinCancelled:
@@ -445,19 +526,63 @@ joinCancelled:
     ret
 JoinOnlineGame ENDP
 
+; DrawRemoteWait - present the board with "Waiting for <player> <spinner> <seconds>s"
+; in:  pGame (read only), waitStart (GetTickCount when the wait began)
+; out: EAX = spinner step shown (elapsed / SPIN_STEP_MS)
+; clobbers: eax, ecx, edx, flags
+DrawRemoteWait PROC USES ebx esi, pGame:PTR GameState, waitStart:DWORD
+    LOCAL elapsed:DWORD, step:DWORD
+
+    invoke GetTickCount
+    sub eax, waitStart
+    mov elapsed, eax
+    xor edx, edx
+    mov ecx, SPIN_STEP_MS
+    div ecx
+    mov step, eax
+    invoke DrawBoardSelection, pGame, NULL, RESULT_OK
+    cmp layoutReady, 0
+    jne composeWait
+    invoke DrawFooterMessage, COLOR_MUTED, ADDR waitTurnText
+    jmp presentWait
+composeWait:
+    mov edx, pGame
+    mov esi, [edx].GameState.currentPlayer
+    invoke PrintAt, ORIGIN_X, footerY, COLOR_MUTED, ADDR waitForText
+    invoke PrintAt, eax, footerY, playerInk[esi*TYPE DWORD], playerNames[esi*TYPE DWORD]
+    mov ebx, eax
+    ; four spinner glyphs; AND 3 is step mod 4
+    mov ecx, step
+    and ecx, 3
+    movzx ecx, spinnerGlyphs[ecx]
+    invoke PaintBlock, ebx, footerY, 1, 1, COLOR_TITLE, ecx
+    add ebx, 3
+    mov eax, elapsed
+    xor edx, edx
+    mov ecx, 1000
+    div ecx
+    invoke PutNumberAt, ebx, footerY, COLOR_MUTED, eax
+    invoke PrintAt, eax, footerY, COLOR_MUTED, ADDR waitTailText
+presentWait:
+    call PresentFrame
+    mov eax, step
+    ret
+DrawRemoteWait ENDP
+
 ; ReadRemoteAction - wait for the current player's action to arrive from the relay
 ; in:  pGame (read only), pAction (out; the previous contents are ignored)
 ; out: none; pAction = move or wall, ACTION_QUIT / ACTION_EXIT_APP (you left from the pause menu),
 ;      or ACTION_NET_CLOSED with netCloseReason set
 ; clobbers: eax, ecx, edx, flags
 ReadRemoteAction PROC USES edi, pGame:PTR GameState, pAction:PTR GameAction
-    LOCAL message[NET_MSG_LEN]:BYTE
+    LOCAL message[NET_MSG_LEN]:BYTE, waitStart:DWORD, shownStep:DWORD
 
     mov edi, pAction
+    invoke GetTickCount
+    mov waitStart, eax
 showWaiting:
-    invoke DrawBoardSelection, pGame, NULL, RESULT_OK
-    invoke DrawFooterMessage, COLOR_MUTED, ADDR waitTurnText
-    call PresentFrame
+    invoke DrawRemoteWait, pGame, waitStart
+    mov shownStep, eax
 waitLoop:
     ; poll the socket for up to NET_POLL_MS, then the keyboard, so neither can starve the other
     invoke NetPollMessage, ADDR message, NET_POLL_MS
@@ -468,7 +593,7 @@ waitLoop:
     ; keys typed while waiting are dropped, so they cannot leak into your next turn
     call PeekKeyEvent
     test eax, eax
-    jz waitLoop
+    jz checkSpinner
     cmp eax, KEY_RESIZE
     je waitResized
     cmp al, 1Bh
@@ -483,6 +608,16 @@ waitLoop:
 waitResized:
     call RefreshLayout
     jmp showWaiting
+checkSpinner:
+    ; redraw only when the spinner moves on, not after every 50 ms poll
+    invoke GetTickCount
+    sub eax, waitStart
+    xor edx, edx
+    mov ecx, SPIN_STEP_MS
+    div ecx
+    cmp eax, shownStep
+    jne showWaiting
+    jmp waitLoop
 
 gotMessage:
     invoke DecodeMessage, ADDR message, edi

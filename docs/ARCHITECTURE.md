@@ -92,11 +92,11 @@ SelectionState ENDS
 | `src/rules/rules.inc` | Rules | `BuildLegalMoves`、`ValidateMove`、`CheckWallGeometry`、`ValidateWall` |
 | `src/game/game.inc` | GameManager | `InitializeGame`、`ApplyAction`（驗證 → 提交 → 判勝 / 換手）、`AdvanceTurn` |
 | `src/net/net.inc` | Net | Winsock：`NetLoadWinsock`（執行期載入 ws2_32.dll）、`NetConnect`、`NetPollMessage`（select + 收滿 4 byte）、`NetSendBytes`、`NetSendAction`、`NetClose`、`NetLeave`；編解碼 `EncodeAction`、`DecodeMessage`。不碰畫面與規則 |
-| `src/ui/buffer.inc` | Console | 主控台設定、視窗範圍、靜態緩衝區、字串與矩形寫入、`PresentFrame` |
+| `src/ui/buffer.inc` | Console | 主控台設定（標題、啟動時放大視窗）、視窗範圍、靜態緩衝區、字串與矩形寫入、只換字不換色的 `PrintGlyphsAt`、`PresentFrame` |
 | `src/ui/input.inc` | Input | `ResetSelection`、`ReadKeyEvent`（不用 Irvine `ReadChar`：它每次輪詢都清空輸入緩衝，快速連按會掉鍵；視窗尺寸事件回傳 `KEY_RESIZE`）、`PeekKeyEvent`（不阻塞，等網路時用）、`CommandFromKey`、`ReadTurnCommand`（連線時邊等鍵盤邊看連線）、`ReadCommand`、`UpdateSelection`、`ReadLocalAction`（按鍵 → `GameAction`，`Esc` 觸發暫停） |
-| `src/ui/render.inc` | Renderer | 版面、座標換算、畫棋盤 / 牆 / 棋子 / 側欄、`DrawMoveHints`、`DrawMoveCursor`、`DrawWallPreview`、`DrawSelection`、`DrawBoardSelection`、`DrawActionMessage`、`DrawFooterMessage`、`IsBoardVisible`、`RefreshLayout`、`PrepareTurn` |
+| `src/ui/render.inc` | Renderer | 版面、座標換算、畫棋盤 / 牆 / 棋子 / 側欄、`DrawMoveHints`、`DrawMoveCursor`、`DrawWallPreview`、`DrawSelection`、`DrawBoardSelection`、`DrawActionMessage`、`DrawFooterMessage`、`IsBoardVisible`、`RefreshLayout`、`PrepareTurn`；上一步標記 `NoteLastAction`、`ClearLastAction` |
 | `src/ui/menu.inc` | Menu | `ShowMainMenu`、`ShowMatchMenu`（暫停與結算；連線時不提供 N） |
-| `src/app/online.inc` | Online | `JoinOnlineGame`（人數、伺服器、房號、等 `S`，大廳畫面由 `DrawLobby` 從狀態整頁重組）、`ReadRemoteAction`、`ShowNetworkEnd` |
+| `src/app/online.inc` | Online | `JoinOnlineGame`（人數、伺服器、房號、等 `S`，大廳畫面由 `DrawLobby` 從狀態整頁重組）、`ShowSeatIntro`（開局時顯示座位、顏色、目標邊）、`ReadRemoteAction`（等待時由 `DrawRemoteWait` 顯示輪到誰、轉圈與秒數）、`ShowNetworkEnd` |
 | `src/app/match.inc` | Match | `RunMatch` 主迴圈（含新局、結束選單、傳遞動作錯誤碼、送出本機動作、不同步偵測）、`GetNextAction` 依來源分派 |
 | `server/relay.py` | Relay | Python asyncio 伺服器：房號配對、發座位、轉發。不懂規則 |
 | `tests/path_tests.inc` | BFS 自測 | `TestPaths` 驗證四個目標邊與候選牆，先於 `board_tests.inc` 引入 |
@@ -208,6 +208,9 @@ flowchart TD
 - `DrawPlayers` 和 `DrawStatus` 依 `playerCount` 繪製。側欄每人一行，方向取自 `goalSideTable`。`DrawWalls` 依 `wallOwner` 取色。側欄與結算共用 `DrawPlayerBanner`。
 - 可走提示只在移動模式由 `DrawSelection` 畫出，放牆模式不顯示。
 - 小版面以變色保留游標下的棋子或 `[]`。非法預覽以紅色標示，已放的牆優先顯示，左側與上方另標出錨點和方向。
+- 輪到的玩家（有勝者時改為勝者，見 `FocusSeat`）在側欄該行前加 `>`，名字反白；棋盤上的棋子在大版面畫成 4 格寬的亮色底塊，小版面只把代號反白。反白是把前景色左移 4 位元當背景色（屬性的 bit 4–7），文字變黑。
+- 側欄庫存畫成長條：剩幾道就幾個玩家色的 `|`，用掉的畫灰色 `.`，總數依人數取 `WALLS_2P` 或 `WALLS_4P`。
+- 上一步：`RunMatch` 在 `ApplyAction` 成功後呼叫 `NoteLastAction`，記下移動前的格號或新牆的錨點。這是畫面狀態，放在 Renderer，不進 `GameState`，連線時也不傳。移動畫成原格子中央的 `()`，只換字元、保留格子原本的顏色（`PrintGlyphsAt`）；新牆以反白顯示。新局由 `ClearLastAction` 清掉。
 
 ### 主控台繪製
 
@@ -256,6 +259,7 @@ BUFFER_SIZE = BUFFER_WIDTH × BUFFER_HEIGHT = 4,730 格
 
 #### 視窗、輸入與失敗處理
 
+- `InitializeRenderer` 保存原標題後把標題設為 `CROSSGRID`（連線對局改成 `CROSSGRID - Room <房號>`，回主選單時改回），離開時還原。接著 `FitConsoleWindow` 嘗試把視窗放大到 110 × 43：以 `GetLargestConsoleWindowSize` 為上限，只放大不縮小。主控台規定視窗必須一直落在螢幕緩衝區內，所以先放大緩衝區再放大視窗（縮小則要相反）；視窗放大失敗就把緩衝區改回原狀。Windows Terminal 不接受程式改視窗大小，此時仍靠「視窗太小」提示。視窗大小離開時不還原。
 - `InitializeRenderer` 保存輸入、輸出控制代碼。若能讀取原輸入模式，嘗試開啟 [ENABLE_WINDOW_INPUT](https://learn.microsoft.com/en-us/windows/console/setconsolemode)。只在成功讀到原生游標設定且原本可見時嘗試隱藏，遊戲游標照常繪製。所有正常退出路徑共用 `ShutdownRenderer`，只還原成功改動的設定。
 - 收到尺寸事件或按鍵時以 `GetConsoleScreenBufferInfo` 取得實際可視範圍。若主控台沒有送尺寸事件，下一鍵仍會檢查。`RefreshLayout` 只在範圍改變或需重試時呼叫 `ChooseLayout`。視窗縮到不足 74 × 25 時只顯示提示，觸發縮小的第一鍵不生效。提示期間 `Esc` 回主選單，放大後由事件或下一鍵恢復。
 - 若查詢、提交失敗或矩形在輸出時遭裁切，`frameValid` 為 0。下一次事件先重畫，避免看不到棋盤時提交動作。輸入讀取失敗則正常收尾。視窗與輸出 API 之間仍可能發生縮放，實際顯示時機由主控台決定。
@@ -310,8 +314,8 @@ Relay 只轉發剛好 3 個字元的行，保護固定長度的框架。開局�
 ### 客戶端流程
 
 1. 主選單 `3` → `RunMatch(MODE_ONLINE)` → `JoinOnlineGame`：選人數、輸入伺服器（`host[:port]`，空白用 `NET_DEFAULT_HOST`）與房號 → `NetConnect` → 送 `JOIN` → `WaitForStart` 等 `S`，期間 `Esc` 取消。
-2. 收到 `S<座位><人數>`：`netSeat` = 座位，`playerSource` 自己 `SOURCE_LOCAL`、其他 `SOURCE_REMOTE`，`InitializeGame`。
-3. 輪到遠端座位時 `GetNextAction` → `ReadRemoteAction`：迴圈「`select` 最多等 50 ms → 收資料 → `PeekKeyEvent` 看有沒有 `Esc`」。用 `select` 而不是直接 `recv`，因為阻塞的 `recv` 會讓程式卡住，無法按 `Esc`，也發現不了斷線。等待時按的其他鍵直接丟掉，不會漏到自己的回合。自己的回合也一樣輪詢（`ReadTurnCommand`）：此時不該收到任何訊息，收到 `Q`、斷線或其他內容就立刻結束，不必等到這步送不出去才發現。
+2. 收到 `S<座位><人數>`：`netSeat` = 座位，標題加上房號，`ShowSeatIntro` 顯示你的顏色、目標邊和誰先手（最多 3 秒，任一鍵跳過；期間對手的動作留在 socket 緩衝區）。`playerSource` 自己 `SOURCE_LOCAL`、其他 `SOURCE_REMOTE`，`InitializeGame`。
+3. 輪到遠端座位時 `GetNextAction` → `ReadRemoteAction`：迴圈「`select` 最多等 50 ms → 收資料 → `PeekKeyEvent` 看有沒有 `Esc`」。用 `select` 而不是直接 `recv`，因為阻塞的 `recv` 會讓程式卡住，無法按 `Esc`，也發現不了斷線。等待時按的其他鍵直接丟掉，不會漏到自己的回合。footer 顯示輪到的玩家、轉圈與已等秒數：每次輪詢醒來就用 `GetTickCount` 算經過時間，轉圈換格（每 `SPIN_STEP_MS`）才重畫，不是每 50 ms 都送出畫面。自己的回合也一樣輪詢（`ReadTurnCommand`）：此時不該收到任何訊息，收到 `Q`、斷線或其他內容就立刻結束，不必等到這步送不出去才發現。
 4. 收到 `M/H/V` → `DecodeMessage`（只檢查語法）→ `ApplyAction`（檢查合法性）。收到 `Q`、`recv` 回 0 或錯誤、或動作被拒 → `ACTION_NET_CLOSED`，`netCloseReason` 記原因，畫面提示後回主選單。
 5. 有人獲勝時先 `NetClose` 釋放房間（`netSeat` 保留給結束選單用），結束選單只有 `M` / `Q`。離開對局一律走 `NetLeave`：還連著就送 `Q__`，再關連線並清 `netSeat`。
 

@@ -271,6 +271,12 @@ IF (SMALL_BOARD_H LT PANEL_H) OR (COMPACT_WIDTH LT ORIGIN_X + FOOTER_W)
     .ERR <Compact layout must fit the panel and footer>
 ENDIF
 
+PAWN_CHIP_W         EQU 4       ; full layout: the pawn on turn sits in a chip this wide
+CONSOLE_TITLE_MAX   EQU 1024    ; saved window title, restored on exit
+SPIN_STEP_MS        EQU 250     ; online wait: the spinner advances this often
+INTRO_MS            EQU 3000    ; online: how long the seat screen stays before the match
+INTRO_POLL_MS       EQU 50      ; seat screen: sleep between key checks
+
 MENU_X              EQU 4       ; main menu top-left corner
 MENU_Y              EQU 2
 
@@ -293,6 +299,7 @@ COLOR_INVALID       EQU lightRed
 ; Forward declarations for cross-module calls in dependency order.
 InitializeGame     PROTO, pGame:PTR GameState, playerCount:DWORD
 InitializeRenderer PROTO
+SetWindowTitle     PROTO, pText:PTR BYTE
 ShutdownRenderer   PROTO
 RefreshLayout      PROTO
 PrepareTurn        PROTO, pGame:PTR GameState

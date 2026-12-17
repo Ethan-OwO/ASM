@@ -12,15 +12,21 @@
     previewCol      DWORD 0
     previewWall     DWORD WALL_NONE
     previewResult   DWORD RESULT_OK
+    ; The last committed action, marked on the board until the next one (NoteLastAction)
+    lastFromCell    DWORD NO_CELL
+    lastWallIndex   DWORD NO_ANCHOR
     boardTitle      BYTE "CROSSGRID",0
     local2Title     BYTE "LOCAL 2P MATCH",0
     local4Title     BYTE "LOCAL 4P MATCH",0
     online2Title    BYTE "ONLINE 2P MATCH",0
     online4Title    BYTE "ONLINE 4P MATCH",0
-    youTag          BYTE "  YOU",0
+    youTag          BYTE " YOU",0
+    turnMarker      BYTE "> ",0
+    noMarker        BYTE "  ",0
+    trailText       BYTE "()",0
     turnLabel       BYTE "TURN   >  ",0
     winnerLabel     BYTE "WINNER >  ",0
-    stockHeader     BYTE "PLAYER      GOAL       WALLS",0
+    stockHeader     BYTE "  PLAYER    GOAL  WALLS",0
     tagP1           BYTE "P1",0
     tagP2           BYTE "P2",0
     tagP3           BYTE "P3",0
@@ -29,16 +35,21 @@
     nameP2          BYTE "P2  BLUE    ",0
     nameP3          BYTE "P3  YELLOW  ",0
     nameP4          BYTE "P4  PURPLE  ",0
-    goalUp          BYTE "Up         ",0
-    goalRight       BYTE "Right      ",0
-    goalDown        BYTE "Down       ",0
-    goalLeft        BYTE "Left       ",0
+    stockP1         BYTE "P1 RED    ",0
+    stockP2         BYTE "P2 BLUE   ",0
+    stockP3         BYTE "P3 YELLOW ",0
+    stockP4         BYTE "P4 PURPLE ",0
+    goalUp          BYTE "Up    ",0
+    goalRight       BYTE "Right ",0
+    goalDown        BYTE "Down  ",0
+    goalLeft        BYTE "Left  ",0
 
     ; Indexed by seat, except goalTextBySide which uses DIR_*.
     playerInk       DWORD COLOR_P1, COLOR_P2, COLOR_P3, COLOR_P4
     pawnInk         DWORD COLOR_TOP, COLOR_BOTTOM, COLOR_LEFT, COLOR_RIGHT
     pawnTags        DWORD OFFSET tagP1, OFFSET tagP2, OFFSET tagP3, OFFSET tagP4
     playerNames     DWORD OFFSET nameP1, OFFSET nameP2, OFFSET nameP3, OFFSET nameP4
+    stockNames      DWORD OFFSET stockP1, OFFSET stockP2, OFFSET stockP3, OFFSET stockP4
     goalTextBySide  DWORD OFFSET goalUp, OFFSET goalRight, OFFSET goalDown, OFFSET goalLeft
     ; local 2P, local 4P, online 2P, online 4P
     matchTitles     DWORD OFFSET local2Title, OFFSET local4Title, OFFSET online2Title, OFFSET online4Title
@@ -54,6 +65,9 @@
     fixedLabel      BYTE ".    Anchor    == ||  Fixed",0
     validLabel      BYTE "[ ]  Move      -- : Valid wall",0
     invalidLabel    BYTE "!!   Invalid wall preview",0
+    lastMoveLabel   BYTE "()   Last move   ",0
+    lastWallSample  BYTE "==",0
+    lastWallLabel   BYTE "  Last wall",0
     keysTitle       BYTE "CONTROLS",0
     moveKeys        BYTE "WASD  Select    Enter  Confirm",0
     wallKeys        BYTE "F     Wall      R      Rotate",0
@@ -122,6 +136,53 @@ PrepareTurn PROC, pGame:PTR GameState
     ret
 PrepareTurn ENDP
 
+; ClearLastAction - forget the last action, so a new game starts with no marks
+; in:  none
+; out: none
+; clobbers: none
+ClearLastAction PROC
+    mov lastFromCell, NO_CELL
+    mov lastWallIndex, NO_ANCHOR
+    ret
+ClearLastAction ENDP
+
+; NoteLastAction - remember a committed action so the following frames can mark it
+; in:  pAction (a move or wall that ApplyAction accepted), fromCell (the mover's cell before it)
+; out: none
+; clobbers: eax, ecx, edx, flags
+NoteLastAction PROC, pAction:PTR GameAction, fromCell:DWORD
+    ; display state only: it lives here, not in GameState, and is never sent online
+    call ClearLastAction
+    mov edx, pAction
+    mov eax, [edx].GameAction.actKind
+    cmp eax, ACTION_MOVE
+    jne noteWall
+    mov eax, fromCell
+    mov lastFromCell, eax
+    ret
+noteWall:
+    cmp eax, ACTION_WALL
+    jne noteDone
+    invoke AnchorToIndex, [edx].GameAction.actRow, [edx].GameAction.actCol
+    mov lastWallIndex, eax
+noteDone:
+    ret
+NoteLastAction ENDP
+
+; FocusSeat - the seat the screen points at: the winner, or the player on turn
+; in:  pGame (read only)
+; out: EAX = seat
+; clobbers: eax, edx, flags
+FocusSeat PROC, pGame:PTR GameState
+    mov edx, pGame
+    mov eax, [edx].GameState.winner
+    cmp eax, NO_PLAYER
+    jne focusFound
+    mov eax, [edx].GameState.currentPlayer
+focusFound:
+    ret
+FocusSeat ENDP
+
 ; GridToScreen - cell (row, col) -> top-left console position; every drawing uses this
 ; in:  gridRow, gridCol (inside the board)
 ; out: EAX = x, EDX = y
@@ -137,6 +198,22 @@ GridToScreen PROC, gridRow:DWORD, gridCol:DWORD
     add edx, ORIGIN_Y
     ret
 GridToScreen ENDP
+
+; TagPosition - where a two-character pawn tag starts inside a cell
+; in:  gridRow, gridCol (inside the board)
+; out: EAX = x, EDX = y
+; clobbers: eax, ecx, edx, flags
+TagPosition PROC, gridRow:DWORD, gridCol:DWORD
+    invoke GridToScreen, gridRow, gridCol
+    mov ecx, tileWidth
+    shr ecx, 1
+    add eax, ecx
+    dec eax
+    mov ecx, tileHeight
+    shr ecx, 1
+    add edx, ecx
+    ret
+TagPosition ENDP
 
 ; DrawColumnLabels - print the 0-based column numbers above the board
 ; in:  none
@@ -207,13 +284,15 @@ advanceColumn:
     ret
 DrawBoardRow ENDP
 
-; DrawPlayers - draw each active pawn tag centred on its cell
+; DrawPlayers - draw each active pawn tag centred on its cell; the focus seat gets a bright chip
 ; in:  pGame (read only)
 ; out: none
 ; clobbers: eax, ecx, edx, flags
-DrawPlayers PROC USES esi edi, pGame:PTR GameState
-    LOCAL gridRow:DWORD, gridCol:DWORD
+DrawPlayers PROC USES ebx esi edi, pGame:PTR GameState
+    LOCAL gridRow:DWORD, gridCol:DWORD, tagY:DWORD, tagInk:DWORD, focus:DWORD
 
+    invoke FocusSeat, pGame
+    mov focus, eax
     mov edi, pGame
     lea edi, [edi].GameState.players
     xor esi, esi
@@ -221,15 +300,23 @@ drawPawn:
     invoke IndexToCell, [edi].PlayerState.cellId, ADDR gridRow, ADDR gridCol
     test eax, eax
     jz nextPawn
-    invoke GridToScreen, gridRow, gridCol
-    mov ecx, tileWidth
-    shr ecx, 1
-    add eax, ecx
-    dec eax
-    mov ecx, tileHeight
-    shr ecx, 1
-    add edx, ecx
-    invoke PrintAt, eax, edx, pawnInk[esi*TYPE DWORD], pawnTags[esi*TYPE DWORD]
+    invoke TagPosition, gridRow, gridCol
+    mov ebx, eax
+    mov tagY, edx
+    mov eax, pawnInk[esi*TYPE DWORD]
+    mov tagInk, eax
+    cmp esi, focus
+    jne drawTag
+    ; the bright text colour becomes the background (attribute bits 4-7) under black text
+    mov eax, playerInk[esi*TYPE DWORD]
+    shl eax, 4
+    mov tagInk, eax
+    cmp tileWidth, TILE_W
+    jne drawTag
+    lea eax, [ebx - (PAWN_CHIP_W - 2) / 2]
+    invoke PaintBlock, eax, tagY, PAWN_CHIP_W, 1, tagInk, ' '
+drawTag:
+    invoke PrintAt, ebx, tagY, tagInk, pawnTags[esi*TYPE DWORD]
 nextPawn:
     add edi, SIZEOF PlayerState
     inc esi
@@ -238,6 +325,22 @@ nextPawn:
     jb drawPawn
     ret
 DrawPlayers ENDP
+
+; DrawLastMove - mark the cell the last mover left, keeping the tile's colours
+; in:  none
+; out: none
+; clobbers: eax, ecx, edx, flags
+DrawLastMove PROC
+    LOCAL gridRow:DWORD, gridCol:DWORD
+
+    invoke IndexToCell, lastFromCell, ADDR gridRow, ADDR gridCol
+    test eax, eax
+    jz trailDone
+    invoke TagPosition, gridRow, gridCol
+    invoke PrintGlyphsAt, eax, edx, ADDR trailText
+trailDone:
+    ret
+DrawLastMove ENDP
 
 ; DrawWalls - draw every placed wall, coloured by owner
 ; in:  pGame (read only)
@@ -260,6 +363,11 @@ drawAnchor:
     mov eax, playerInk[eax*TYPE DWORD]
     mov wallInk, eax
 locateWall:
+    ; the newest wall is drawn in reverse: black glyphs on its colour
+    cmp esi, lastWallIndex
+    jne wallInkReady
+    shl wallInk, 4
+wallInkReady:
     mov eax, esi
     xor edx, edx
     mov ecx, WALL_COLS
@@ -492,7 +600,7 @@ DrawPlayerBanner ENDP
 ; out: none
 ; clobbers: eax, ecx, edx, flags
 DrawStatus PROC USES ebx esi edi, pGame:PTR GameState
-    LOCAL stockY:DWORD
+    LOCAL stockY:DWORD, focus:DWORD, nameInk:DWORD, barX:DWORD, wallsTotal:DWORD
 
     mov esi, pGame
     ; title index: +1 for four players, +2 when online
@@ -515,18 +623,44 @@ showTitle:
 showBanner:
     invoke DrawPlayerBanner, panelX, ORIGIN_Y, eax, edx
     invoke PrintAt, panelX, ORIGIN_Y + 2, COLOR_TEXT, ADDR stockHeader
+    invoke FocusSeat, esi
+    mov focus, eax
+    mov wallsTotal, WALLS_2P
+    cmp [esi].GameState.playerCount, PLAYERS_4P
+    jne stockReady
+    mov wallsTotal, WALLS_4P
+stockReady:
     lea edi, [esi].GameState.players
     xor ebx, ebx
 showStock:
+    ; "> " + name + goal + wall bar (+ " YOU" online); the focus row is marked and reversed
     lea eax, [ebx + ORIGIN_Y + 3]
     mov stockY, eax
-    invoke PrintAt, panelX, stockY, playerInk[ebx*TYPE DWORD], playerNames[ebx*TYPE DWORD]
+    mov eax, playerInk[ebx*TYPE DWORD]
+    mov nameInk, eax
+    mov edx, OFFSET noMarker
+    cmp ebx, focus
+    jne markerReady
+    shl nameInk, 4
+    mov edx, OFFSET turnMarker
+markerReady:
+    invoke PrintAt, panelX, stockY, COLOR_TITLE, edx
+    invoke PrintAt, eax, stockY, nameInk, stockNames[ebx*TYPE DWORD]
     mov ecx, goalSideTable[ebx*TYPE DWORD]
     invoke PrintAt, eax, stockY, playerInk[ebx*TYPE DWORD], goalTextBySide[ecx*TYPE DWORD]
-    invoke PutNumberAt, eax, stockY, playerInk[ebx*TYPE DWORD], [edi].PlayerState.remainingWalls
+    ; one '|' per wall left, then one '.' per wall used
+    mov barX, eax
+    invoke PaintBlock, barX, stockY, [edi].PlayerState.remainingWalls, 1, playerInk[ebx*TYPE DWORD], '|'
+    mov eax, barX
+    add eax, [edi].PlayerState.remainingWalls
+    mov ecx, wallsTotal
+    sub ecx, [edi].PlayerState.remainingWalls
+    invoke PaintBlock, eax, stockY, ecx, 1, COLOR_MUTED, '.'
     ; online: mark your own seat (netSeat is NO_PLAYER in local games, so never matches)
     cmp ebx, netSeat
     jne stockLineDone
+    mov eax, barX
+    add eax, wallsTotal
     invoke PrintAt, eax, stockY, playerInk[ebx*TYPE DWORD], ADDR youTag
 stockLineDone:
     add edi, SIZEOF PlayerState
@@ -537,6 +671,9 @@ stockLineDone:
     invoke PrintAt, panelX, ORIGIN_Y + 9, COLOR_TEXT, ADDR fixedLabel
     invoke PrintAt, panelX, ORIGIN_Y + 10, COLOR_VALID, ADDR validLabel
     invoke PrintAt, panelX, ORIGIN_Y + 11, COLOR_INVALID, ADDR invalidLabel
+    invoke PrintAt, panelX, ORIGIN_Y + 12, COLOR_TEXT, ADDR lastMoveLabel
+    invoke PrintAt, eax, ORIGIN_Y + 12, COLOR_TEXT SHL 4, ADDR lastWallSample
+    invoke PrintAt, eax, ORIGIN_Y + 12, COLOR_TEXT, ADDR lastWallLabel
     invoke PrintAt, panelX, ORIGIN_Y + 13, COLOR_TITLE, ADDR keysTitle
     invoke PrintAt, panelX, ORIGIN_Y + 14, COLOR_TEXT, ADDR moveKeys
     invoke PrintAt, panelX, ORIGIN_Y + 15, COLOR_TEXT, ADDR wallKeys
@@ -564,6 +701,8 @@ drawNextRow:
     inc esi
     cmp esi, BOARD_ROWS
     jb drawNextRow
+    ; before the pawns, so a mark can never hide one
+    call DrawLastMove
     invoke DrawPlayers, pGame
     invoke DrawStatus, pGame
     ret

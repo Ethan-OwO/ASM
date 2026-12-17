@@ -9,6 +9,21 @@ IFNDEF WriteConsoleOutputA
 WriteConsoleOutputA PROTO STDCALL, hOutput:HANDLE, pCells:PTR CHAR_INFO,
     sourceSize:COORD, sourceOrigin:COORD, pRegion:PTR SMALL_RECT
 ENDIF
+IFNDEF GetConsoleTitleA
+GetConsoleTitleA PROTO STDCALL, pTitle:PTR BYTE, titleSize:DWORD
+ENDIF
+IFNDEF SetConsoleTitleA
+SetConsoleTitleA PROTO STDCALL, pTitle:PTR BYTE
+ENDIF
+IFNDEF GetLargestConsoleWindowSize
+GetLargestConsoleWindowSize PROTO STDCALL, hOutput:HANDLE
+ENDIF
+IFNDEF SetConsoleScreenBufferSize
+SetConsoleScreenBufferSize PROTO STDCALL, hOutput:HANDLE, newSize:COORD
+ENDIF
+IFNDEF SetConsoleWindowInfo
+SetConsoleWindowInfo PROTO STDCALL, hOutput:HANDLE, isAbsolute:DWORD, pWindow:PTR SMALL_RECT
+ENDIF
 IF (SIZEOF CHAR_INFO NE 4) OR (SIZEOF COORD NE 4) OR (SIZEOF SMALL_RECT NE 8)
     .ERR <Unexpected console structure size>
 ENDIF
@@ -17,6 +32,7 @@ BLANK_CELL EQU (COLOR_TEXT SHL 16) + ' '
 .data?
     backBuffer      CHAR_INFO BUFFER_SIZE DUP(<>)
     savedCursor     CONSOLE_CURSOR_INFO <>
+    savedTitle      BYTE CONSOLE_TITLE_MAX DUP(?)
     viewport        SMALL_RECT <>
 .data
     inputHandle     HANDLE 0
@@ -24,6 +40,8 @@ BLANK_CELL EQU (COLOR_TEXT SHL 16) + ' '
     savedInputMode  DWORD 0
     modeChanged     DWORD 0
     cursorHidden    DWORD 0
+    titleSaved      DWORD 0
+    appTitle        BYTE "CROSSGRID",0
     frameValid      DWORD 0
     viewWidth       DWORD 0
     viewHeight      DWORD 0
@@ -31,7 +49,7 @@ BLANK_CELL EQU (COLOR_TEXT SHL 16) + ' '
     bufferOrigin    COORD <0, 0>
 
 .code
-; InitializeRenderer - save console settings, request resize events and hide the cursor
+; InitializeRenderer - save console settings, set the title and size, request resize events, hide the cursor
 ; in:  none
 ; out: EAX = 1 handles available, 0 otherwise
 ; clobbers: eax, ecx, edx, flags
@@ -50,6 +68,11 @@ InitializeRenderer PROC
     cmp eax, -1
     je noConsole
     mov outputHandle, eax
+    ; 0 is also returned for a title too long for the buffer; then the title is not restored
+    invoke GetConsoleTitleA, ADDR savedTitle, SIZEOF savedTitle
+    mov titleSaved, eax
+    invoke SetWindowTitle, ADDR appTitle
+    call FitConsoleWindow
     ; If resize events are unavailable, the next key still checks the viewport.
     invoke GetConsoleMode, inputHandle, ADDR savedInputMode
     test eax, eax
@@ -78,6 +101,118 @@ noConsole:
     xor eax, eax
     ret
 InitializeRenderer ENDP
+
+; SetWindowTitle - change the text in the console window's title bar
+; in:  pText (zero-terminated ASCII)
+; out: none
+; clobbers: eax, ecx, edx, flags
+SetWindowTitle PROC, pText:PTR BYTE
+    invoke SetConsoleTitleA, pText
+    ret
+SetWindowTitle ENDP
+
+; FitConsoleWindow - grow the console window toward the full layout; never shrink it
+; in:  none
+; out: none (Windows Terminal ignores this; the "console too small" screen still covers it)
+; clobbers: eax, ecx, edx, flags
+FitConsoleWindow PROC USES ebx esi
+    LOCAL info:CONSOLE_SCREEN_BUFFER_INFO, window:SMALL_RECT, newSize:COORD, grewBuffer:DWORD
+
+    ; the largest window this font and screen allow: X in the low word, Y in the high word
+    invoke GetLargestConsoleWindowSize, outputHandle
+    movzx ebx, ax
+    shr eax, 16
+    mov esi, eax
+    test ebx, ebx
+    jz fitDone
+    test esi, esi
+    jz fitDone
+    cmp ebx, BUFFER_WIDTH
+    jbe widthCapped
+    mov ebx, BUFFER_WIDTH
+widthCapped:
+    cmp esi, BUFFER_HEIGHT
+    jbe heightCapped
+    mov esi, BUFFER_HEIGHT
+heightCapped:
+    invoke GetConsoleScreenBufferInfo, outputHandle, ADDR info
+    test eax, eax
+    jz fitDone
+
+    ; new size = max(current, wanted) per side; stop if neither side grows
+    xor ecx, ecx                ; 1 once a side grows
+    movzx eax, info.srWindow.Right
+    movzx edx, info.srWindow.Left
+    sub eax, edx
+    inc eax
+    cmp ebx, eax
+    jbe keepWidth
+    inc ecx
+    jmp widthChosen
+keepWidth:
+    mov ebx, eax
+widthChosen:
+    movzx eax, info.srWindow.Bottom
+    movzx edx, info.srWindow.Top
+    sub eax, edx
+    inc eax
+    cmp esi, eax
+    jbe keepHeight
+    inc ecx
+    jmp heightChosen
+keepHeight:
+    mov esi, eax
+heightChosen:
+    test ecx, ecx
+    jz fitDone
+
+    ; Right and Bottom are inclusive
+    mov eax, DWORD PTR info.srWindow.Left       ; Left and Top
+    mov DWORD PTR window.Left, eax
+    movzx eax, info.srWindow.Left
+    lea eax, [eax + ebx - 1]
+    mov window.Right, ax
+    movzx eax, info.srWindow.Top
+    lea eax, [eax + esi - 1]
+    mov window.Bottom, ax
+
+    ; The window must always lie inside the screen buffer, so the buffer grows first.
+    ; (Shrinking would need the opposite order: window first, then buffer.)
+    mov grewBuffer, 0
+    mov eax, DWORD PTR info.dwSize
+    mov DWORD PTR newSize, eax
+    movzx eax, window.Right
+    inc eax
+    movzx edx, info.dwSize.X
+    cmp eax, edx
+    jbe bufferWide
+    mov newSize.X, ax
+    mov grewBuffer, 1
+bufferWide:
+    movzx eax, window.Bottom
+    inc eax
+    movzx edx, info.dwSize.Y
+    cmp eax, edx
+    jbe bufferTall
+    mov newSize.Y, ax
+    mov grewBuffer, 1
+bufferTall:
+    cmp grewBuffer, 0
+    je setWindow
+    invoke SetConsoleScreenBufferSize, outputHandle, newSize
+    test eax, eax
+    jz fitDone
+setWindow:
+    invoke SetConsoleWindowInfo, outputHandle, 1, ADDR window
+    test eax, eax
+    jnz fitDone
+    ; the window could not follow, so put the buffer back as it was
+    cmp grewBuffer, 0
+    je fitDone
+    invoke SetConsoleScreenBufferSize, outputHandle, info.dwSize
+fitDone:
+    ret
+FitConsoleWindow ENDP
 
 ; RefreshViewport - sample the visible window once per input, including scroll offsets
 ; in:  none
@@ -180,6 +315,35 @@ stringDone:
     mov eax, ecx
     ret
 PrintAt ENDP
+
+; PrintGlyphsAt - replace the characters of one row but keep each cell's colours
+; in:  screenX, screenY, pText (zero-terminated ASCII)
+; out: EAX = next column, unchanged on invalid input
+; clobbers: eax, ecx, flags
+PrintGlyphsAt PROC USES esi edi, screenX:DWORD, screenY:DWORD, pText:PTR BYTE
+    invoke BufferAddress, screenX, screenY
+    mov edi, eax
+    mov ecx, screenX
+    test edi, edi
+    jz glyphsDone
+    mov esi, pText
+    test esi, esi
+    jz glyphsDone
+    xor eax, eax
+nextOverlay:
+    mov al, [esi]
+    test al, al
+    jz glyphsDone
+    inc esi
+    mov [edi].CHAR_INFO.glyphWord, ax
+    add edi, SIZEOF CHAR_INFO
+    inc ecx
+    cmp ecx, BUFFER_WIDTH
+    jb nextOverlay
+glyphsDone:
+    mov eax, ecx
+    ret
+PrintGlyphsAt ENDP
 
 ; PutNumberAt - convert an unsigned DWORD to decimal and append it to a row
 ; in:  screenX, screenY, ink, number
@@ -337,7 +501,7 @@ frameFailed:
     ret
 PresentFrame ENDP
 
-; ShutdownRenderer - clear the game area and restore settings changed at startup
+; ShutdownRenderer - clear the game area and restore settings changed at startup (not the window size)
 ; in:  none
 ; out: none
 ; clobbers: eax, ecx, edx, flags
@@ -347,6 +511,10 @@ ShutdownRenderer PROC
     call RefreshViewport
     call ClearBackBuffer
     call PresentFrame
+    cmp titleSaved, 0
+    je restoreCursor
+    invoke SetConsoleTitleA, ADDR savedTitle
+restoreCursor:
     cmp cursorHidden, 0
     je restoreInput
     invoke SetConsoleCursorInfo, outputHandle, ADDR savedCursor
