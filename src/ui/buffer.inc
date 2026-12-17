@@ -391,14 +391,14 @@ invalidateFrame:
     ret
 RefreshViewport ENDP
 
-; InvalidateFrame - make the next PresentFrame write the whole frame (and the palette)
+; ForceFullFrame - make the next PresentFrame write the whole frame (and the palette)
 ; in:  none
 ; out: none
 ; clobbers: none
-InvalidateFrame PROC
+ForceFullFrame PROC
     mov frameValid, 0
     ret
-InvalidateFrame ENDP
+ForceFullFrame ENDP
 
 ; ClearBackBuffer - erase the in-memory frame including unused margins
 ; in:  none

@@ -76,7 +76,7 @@ setRemote:
 
 startNewGame:
     ; repaint the board with the palette sent again (see PresentFrame)
-    call InvalidateFrame
+    call ForceFullFrame
     mov lastError, RESULT_OK
     invoke InitializeGame, ADDR gameData, seatCount
     call ClearLastAction
