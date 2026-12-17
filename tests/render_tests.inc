@@ -146,7 +146,8 @@ TestRenderer PROC USES ebx esi edi
     cmp DWORD PTR [eax + WALLS_4P * SIZEOF CHAR_INFO], BLANK_CELL
     jne renderFailed
 
-    ; last wall in reverse video, then the cell a pawn left, keeping the tile colour
+    ; walls are solid coloured spaces and the last one is striped, then the cell a pawn
+    ; left keeps the tile colour; the groove crossing beside a wall stays blank
     mov action.actKind, ACTION_WALL
     mov action.actRow, 0
     mov action.actCol, 0
@@ -159,7 +160,13 @@ TestRenderer PROC USES ebx esi edi
     invoke NoteLastAction, ADDR action, CENTER_ROW * BOARD_COLS + CENTER_COL
     invoke DrawBoardSelection, ebx, NULL, RESULT_OK
     invoke BufferAddress, ORIGIN_X, ORIGIN_Y + TILE_H
-    cmp DWORD PTR [eax], (COLOR_P2 SHL 16) + '='
+    cmp DWORD PTR [eax], ((COLOR_P2 SHL 4) SHL 16) + ' '
+    jne renderFailed
+    invoke GridToScreen, 1, 1
+    add eax, TILE_W
+    add edx, TILE_H
+    invoke BufferAddress, eax, edx
+    cmp DWORD PTR [eax], BLANK_CELL
     jne renderFailed
     invoke TagPosition, CENTER_ROW, CENTER_COL
     invoke BufferAddress, eax, edx
@@ -182,7 +189,7 @@ TestRenderer PROC USES ebx esi edi
     mov sel.selCol, 0
     invoke DrawBoardSelection, ebx, ADDR sel, ERR_WALL_OCCUPIED
     invoke BufferAddress, ORIGIN_X, ORIGIN_Y + SMALL_TILE_H
-    cmp DWORD PTR [eax], (COLOR_P2 SHL 16) + '='
+    cmp DWORD PTR [eax], ((COLOR_P2 SHL 4) SHL 16) + ' '
     jne renderFailed
     invoke BufferAddress, ORIGIN_X - 3, ORIGIN_Y + SMALL_TILE_H
     cmp DWORD PTR [eax], (COLOR_INVALID SHL 16) + '!'
