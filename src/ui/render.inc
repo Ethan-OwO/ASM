@@ -62,16 +62,27 @@
     conflictRow     BYTE "!!",0
     conflictH       BYTE "H!",0
     conflictV       BYTE "V!",0
-    fixedLabel      BYTE ".    Anchor    == ||  Fixed",0
-    validLabel      BYTE "[ ]  Move      -- : Valid wall",0
-    invalidLabel    BYTE "!!   Invalid wall preview",0
-    lastMoveLabel   BYTE "()   Last move   ",0
+    legendTitle     BYTE "LEGEND",0
+    moveSample      BYTE "[]",0
+    moveLabel       BYTE "Move",0
+    lastMoveLabel   BYTE "Last move",0
+    wallLabel       BYTE "Wall",0
     lastWallSample  BYTE "==",0
-    lastWallLabel   BYTE "  Last wall",0
+    lastWallLabel   BYTE "Last wall",0
+    validSample     BYTE "--",0
+    validLabel      BYTE "Valid",0
+    invalidSample   BYTE "!!",0
+    invalidLabel    BYTE "Invalid",0
     keysTitle       BYTE "CONTROLS",0
-    moveKeys        BYTE "WASD  Select    Enter  Confirm",0
-    wallKeys        BYTE "F     Wall      R      Rotate",0
-    cancelKeys      BYTE "Esc   Cancel / Pause",0
+    keyMove         BYTE " WASD ",0
+    keyEnter        BYTE " Enter ",0
+    keyWall         BYTE " F ",0
+    keyRotate       BYTE " R ",0
+    keyEsc          BYTE " Esc ",0
+    selectLabel     BYTE "Select",0
+    confirmLabel    BYTE "Confirm",0
+    rotateLabel     BYTE "Rotate",0
+    cancelLabel     BYTE "Cancel / Pause",0
     noViewText      BYTE "Console too small. Enlarge the window and press any key (Esc: menu).",0
     errIllegalMove  BYTE "Illegal move: pick a green [ ] cell.",0
     errNoWalls      BYTE "No walls remaining.",0
@@ -227,14 +238,14 @@ nextColumnLabel:
     shr ecx, 1
     add eax, ecx
     dec eax
-    invoke PutNumberAt, eax, ORIGIN_Y - 1, COLOR_TEXT, esi
+    invoke PutNumberAt, eax, ORIGIN_Y - 1, COLOR_MUTED, esi
     inc esi
     cmp esi, BOARD_COLS
     jb nextColumnLabel
     ret
 DrawColumnLabels ENDP
 
-; DrawBoardRow - draw one row: label, tiles, and inner corner dots
+; DrawBoardRow - draw one row: its label and tiles (the grooves between stay blank)
 ; in:  gridRow (valid row), playerCount
 ; out: none
 ; clobbers: eax, ecx, edx, flags
@@ -243,7 +254,7 @@ DrawBoardRow PROC USES ebx esi edi, gridRow:DWORD, playerCount:DWORD
     mov ecx, tileHeight
     shr ecx, 1
     add edx, ecx
-    invoke PutNumberAt, ORIGIN_X - 3, edx, COLOR_TEXT, gridRow
+    invoke PutNumberAt, ORIGIN_X - 3, edx, COLOR_MUTED, gridRow
 
     xor esi, esi
 drawNextCell:
@@ -270,14 +281,6 @@ checkRightEdge:
     mov ecx, COLOR_RIGHT
 paintTile:
     invoke PaintBlock, ebx, edi, tileWidth, tileHeight, ecx, ' '
-    cmp gridRow, WALL_ROWS
-    jae advanceColumn
-    cmp esi, WALL_COLS
-    jae advanceColumn
-    add ebx, tileWidth
-    add edi, tileHeight
-    invoke PaintBlock, ebx, edi, 1, 1, COLOR_MUTED, '.'
-advanceColumn:
     inc esi
     cmp esi, BOARD_COLS
     jb drawNextCell
@@ -342,12 +345,12 @@ trailDone:
     ret
 DrawLastMove ENDP
 
-; DrawWalls - draw every placed wall, coloured by owner
+; DrawWalls - draw every placed wall as a solid bar in its owner's colour
 ; in:  pGame (read only)
 ; out: none
 ; clobbers: eax, ecx, edx, flags
 DrawWalls PROC USES ebx esi edi, pGame:PTR GameState
-    LOCAL wallInk:DWORD
+    LOCAL wallInk:DWORD, wallGlyph:DWORD
     ; walls with no owner (test fixtures) use a neutral colour
 
     mov edi, pGame
@@ -363,10 +366,16 @@ drawAnchor:
     mov eax, playerInk[eax*TYPE DWORD]
     mov wallInk, eax
 locateWall:
-    ; the newest wall is drawn in reverse: black glyphs on its colour
+    ; coloured spaces (the colour is the background, bits 4-7), not block characters:
+    ; those change width under code page 950. The newest wall also gets black stripes.
+    shl wallInk, 4
+    mov wallGlyph, ' '
     cmp esi, lastWallIndex
     jne wallInkReady
-    shl wallInk, 4
+    mov wallGlyph, '='
+    cmp ebx, WALL_HORIZONTAL
+    je wallInkReady
+    mov wallGlyph, '|'
 wallInkReady:
     mov eax, esi
     xor edx, edx
@@ -378,7 +387,7 @@ wallInkReady:
     add edx, tileHeight
     mov ecx, tileWidth
     lea ecx, [ecx*2 + GAP_W]
-    invoke PaintBlock, eax, edx, ecx, GAP_H, wallInk, '='
+    invoke PaintBlock, eax, edx, ecx, GAP_H, wallInk, wallGlyph
     jmp nextWall
 drawVertical:
     cmp ebx, WALL_VERTICAL
@@ -386,7 +395,7 @@ drawVertical:
     add eax, tileWidth
     mov ecx, tileHeight
     lea ecx, [ecx*2 + GAP_H]
-    invoke PaintBlock, eax, edx, GAP_W, ecx, wallInk, '|'
+    invoke PaintBlock, eax, edx, GAP_W, ecx, wallInk, wallGlyph
 nextWall:
     inc esi
     cmp esi, WALL_COUNT
@@ -668,18 +677,59 @@ stockLineDone:
     cmp ebx, [esi].GameState.playerCount
     jb showStock
 
-    invoke PrintAt, panelX, ORIGIN_Y + 9, COLOR_TEXT, ADDR fixedLabel
-    invoke PrintAt, panelX, ORIGIN_Y + 10, COLOR_VALID, ADDR validLabel
-    invoke PrintAt, panelX, ORIGIN_Y + 11, COLOR_INVALID, ADDR invalidLabel
-    invoke PrintAt, panelX, ORIGIN_Y + 12, COLOR_TEXT, ADDR lastMoveLabel
-    invoke PrintAt, eax, ORIGIN_Y + 12, COLOR_TEXT SHL 4, ADDR lastWallSample
-    invoke PrintAt, eax, ORIGIN_Y + 12, COLOR_TEXT, ADDR lastWallLabel
-    invoke PrintAt, panelX, ORIGIN_Y + 13, COLOR_TITLE, ADDR keysTitle
-    invoke PrintAt, panelX, ORIGIN_Y + 14, COLOR_TEXT, ADDR moveKeys
-    invoke PrintAt, panelX, ORIGIN_Y + 15, COLOR_TEXT, ADDR wallKeys
-    invoke PrintAt, panelX, ORIGIN_Y + 16, COLOR_TEXT, ADDR cancelKeys
+    call DrawLegend
+    call DrawControls
     ret
 DrawStatus ENDP
+
+; PanelPair - one sample in its own colours, then its label in plain text further right
+; in:  pairSide (0 = left pair, else right pair), screenY, ink, pSample, pLabel
+; out: none
+; clobbers: eax, ecx, edx, flags
+PanelPair PROC USES ebx esi, pairSide:DWORD, screenY:DWORD, ink:DWORD, pSample:PTR BYTE, pLabel:PTR BYTE
+    ; samples and labels start at fixed columns so they line up under each other
+    mov ebx, panelX
+    mov esi, ebx
+    add esi, PANEL_LABEL1_X
+    cmp pairSide, 0
+    je pairX
+    add ebx, PANEL_SAMPLE2_X
+    add esi, PANEL_LABEL2_X - PANEL_LABEL1_X
+pairX:
+    invoke PrintAt, ebx, screenY, ink, pSample
+    invoke PrintAt, esi, screenY, COLOR_TEXT, pLabel
+    ret
+PanelPair ENDP
+
+; DrawLegend - samples of every board mark, drawn exactly as the board draws them
+; in:  none
+; out: none
+; clobbers: eax, ecx, edx, flags
+DrawLegend PROC
+    invoke PrintAt, panelX, ORIGIN_Y + 8, COLOR_TITLE, ADDR legendTitle
+    invoke PanelPair, 0, ORIGIN_Y + 9, COLOR_VALID, ADDR moveSample, ADDR moveLabel
+    invoke PanelPair, 1, ORIGIN_Y + 9, COLOR_TILE, ADDR trailText, ADDR lastMoveLabel
+    ; a wall sample is two coloured spaces; the newest wall adds black stripes
+    invoke PanelPair, 0, ORIGIN_Y + 10, COLOR_TEXT SHL 4, ADDR noMarker, ADDR wallLabel
+    invoke PanelPair, 1, ORIGIN_Y + 10, COLOR_TEXT SHL 4, ADDR lastWallSample, ADDR lastWallLabel
+    invoke PanelPair, 0, ORIGIN_Y + 11, COLOR_VALID, ADDR validSample, ADDR validLabel
+    invoke PanelPair, 1, ORIGIN_Y + 11, COLOR_INVALID, ADDR invalidSample, ADDR invalidLabel
+    ret
+DrawLegend ENDP
+
+; DrawControls - key caps (as on the main menu) with what each key does
+; in:  none
+; out: none
+; clobbers: eax, ecx, edx, flags
+DrawControls PROC
+    invoke PrintAt, panelX, ORIGIN_Y + 13, COLOR_TITLE, ADDR keysTitle
+    invoke PanelPair, 0, ORIGIN_Y + 14, COLOR_KEYCAP, ADDR keyMove, ADDR selectLabel
+    invoke PanelPair, 1, ORIGIN_Y + 14, COLOR_KEYCAP, ADDR keyEnter, ADDR confirmLabel
+    invoke PanelPair, 0, ORIGIN_Y + 15, COLOR_KEYCAP, ADDR keyWall, ADDR wallLabel
+    invoke PanelPair, 1, ORIGIN_Y + 15, COLOR_KEYCAP, ADDR keyRotate, ADDR rotateLabel
+    invoke PanelPair, 0, ORIGIN_Y + 16, COLOR_KEYCAP, ADDR keyEsc, ADDR cancelLabel
+    ret
+DrawControls ENDP
 
 ; DrawBoard - start a fresh frame with the base board or the size warning
 ; in:  pGame (read only)
