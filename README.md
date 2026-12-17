@@ -4,14 +4,6 @@
 
 ![主選單](docs/images/menu.png)
 
-![雙人對局](docs/images/gameplay-2p.png)
-
-<details><summary>四人對局</summary>
-
-![四人對局](docs/images/gameplay-4p.png)
-
-</details>
-
 ## 特色
 
 - **9 × 9 棋盤、2 或 4 人**：每回合移動一步或放一道牆，先走到對面目標邊的人獲勝。

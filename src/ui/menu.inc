@@ -10,8 +10,8 @@
     IF (SIZEOF titleArt NE TITLE_COLS) OR (SIZEOF titleArt1 NE TITLE_COLS) OR (SIZEOF titleArt2 NE TITLE_COLS) OR (SIZEOF titleArt3 NE TITLE_COLS) OR (SIZEOF titleArt4 NE TITLE_COLS)
         .ERR <Every title row must be TITLE_COLS wide>
     ENDIF
-    ; top to bottom: white fading to light cyan (cyan is the board's groove colour)
-    titleInk        DWORD white * 16, white * 16, white * 16, lightCyan * 16, lightCyan * 16
+    ; top to bottom: white fading to cyan
+    titleInk        DWORD white * 16, white * 16, lightCyan * 16, cyan * 16, cyan * 16
 
     menuTagline     BYTE "Block their path.  Race to the far side.",0
     menuHint        BYTE "W/S or Up/Down  choose    Enter  start    1-3  shortcut    Q  quit",0

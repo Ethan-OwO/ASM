@@ -276,12 +276,7 @@ IF (SMALL_BOARD_H LT PANEL_H) OR (COMPACT_WIDTH LT ORIGIN_X + FOOTER_W)
 ENDIF
 
 MARK_W              EQU 2       ; full layout: hint, cursor and trail blocks are this wide
-PAWN_W              EQU 4       ; full layout: a pawn is a PAWN_W x 2-row square, centred
-GLYPH_LOWER_HALF    EQU 2584h   ; U+2584 lower half block: foreground fills the lower half
-GLYPH_UPPER_HALF    EQU 2580h   ; U+2580 upper half block
-IF TILE_H NE 3
-    .ERR <DrawPlayers draws a pawn as half row, full row, half row>
-ENDIF
+PAWN_W              EQU 4       ; full layout: a pawn is this wide, centred, full cell height
 ENABLE_VT_OUTPUT    EQU 0004h   ; ENABLE_VIRTUAL_TERMINAL_PROCESSING (output mode)
 CONSOLE_TITLE_MAX   EQU 1024    ; saved window title, restored on exit
 SPIN_STEP_MS        EQU 250     ; online wait: the spinner advances this often
@@ -320,17 +315,11 @@ COLOR_P4            EQU lightMagenta
 ; grey tiles on black grooves made the eye see flickering dots at the crossings (Hermann
 ; grid illusion); the dimmer tile lowers the contrast that causes it. The tile entry
 ; (green) is unused elsewhere, so tiles fall back to plain grey when the palette is fixed.
-; The grooves get a grey only a little darker than the tiles (cyan entry, freed from the
-; menu); with the palette fixed they stay black.
 TILE_SLOT           EQU green
-GROOVE_SLOT         EQU cyan
 COLOR_TILE          EQU black + (TILE_SLOT * 16)
 COLOR_TILE_PLAIN    EQU black + (gray * 16)
-COLOR_GROOVE        EQU black + (GROOVE_SLOT * 16)
-COLOR_GROOVE_PLAIN  EQU black
-PALETTE_SLOTS       EQU 6
-RGB_TILE            EQU 00444444h  ; COLORREF 00BBGGRRh
-RGB_GROOVE          EQU 002E2E2Eh
+PALETTE_SLOTS       EQU 5
+RGB_TILE            EQU 00404040h  ; COLORREF 00BBGGRRh
 RGB_EDGE_P1         EQU 00282864h  ; muted red    64 28 28
 RGB_EDGE_P2         EQU 006E3426h  ; muted blue   26 34 6E
 RGB_EDGE_P3         EQU 0020505Eh  ; muted yellow 5E 50 20
@@ -340,12 +329,6 @@ COLOR_TOP           EQU white + (red * 16)
 COLOR_BOTTOM        EQU white + (blue * 16)
 COLOR_LEFT          EQU white + (brown * 16)
 COLOR_RIGHT         EQU white + (magenta * 16)
-; Walls are light grey, never a pawn colour, so a pawn next to a wall stays a separate
-; shape; the newest wall is striped in its owner's colour.
-COLOR_WALL          EQU black + (lightGray * 16)
-; 1: a tile-coloured block in every groove crossing. A real mark there stops the eye from
-; filling the crossing with a phantom dot (the old anchor dots did this by accident).
-CROSSING_MARKS      EQU 1
 COLOR_VALID         EQU lightGreen
 COLOR_HINT          EQU black + (COLOR_VALID * 16)  ; green block in a cell you can move to
 COLOR_CURSOR        EQU black + (white * 16)        ; white block in the selected cell

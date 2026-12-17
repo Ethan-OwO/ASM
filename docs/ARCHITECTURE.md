@@ -204,14 +204,14 @@ flowchart TD
 
 ### 本機畫面
 
-- `DrawBoardRow` 的上、下邊整格為暗紅、暗藍，四人局才加上左暗黃、右暗紫，四角優先採用上、下邊色；其他格子用 `tileInk`（`CellInk` 決定每格顏色）。`DrawBoard` 先在整個棋盤範圍鋪一塊 `grooveInk` 當溝槽，`CROSSING_MARKS = 1` 時 `DrawCrossings` 再把每個內部十字路口（剛好 2 欄 × 1 行，約 20 × 20 像素）塗成格子色，成為置中的小方點；列號、欄號用灰色。格子原本是 Windows 預設的灰（767676），配黑溝對比太強，十字路口會看到閃爍的假點（Hermann 格子錯覺）：路口四周的亮面最少，視覺系統的側抑制在那裡最弱，就補出一個亮點。早期版本畫在路口的錨點 `.` 剛好擋住了它，拿掉後才出現。現在用兩種方法一起壓：降低格子和溝的對比，以及在路口放一個真的小方點；起點邊用預設的紅、藍又太搶眼，棋子站上去不好找。16 色裡沒有這些暗色，所以 `InitializeRenderer` 呼叫 `SetBoardPalette`，用 `SetConsoleScreenBufferInfoEx` 改調色盤：第 2 格（綠，別處沒用到）改成格子的 444444、第 3 格（青，主選單已改用淺青）改成溝的 2E2E2E，紅、藍、棕、紫四格改成低飽和的暗色（`RGB_EDGE_P1`–`P4`），結束時 `ShutdownRenderer` 把存下的整張調色盤寫回去。課程的 Kernel32.lib 沒有這兩個函式，所以和 Winsock 一樣用 `LoadLibraryA`/`GetProcAddress` 取得；取不到或失敗時 `tileInk` 維持 `COLOR_TILE_PLAIN`（預設灰）、`grooveInk` 維持黑色，起點邊就是預設的紅、藍。`Get` 回傳的視窗矩形是含右下界的、`Set` 卻當成不含，所以送回前把右、下各加 1，否則視窗每次縮一格。Windows Terminal 有自己的配色表，不理會這個 API（讀回來是改過的值，畫出來仍是原色），所以接著用 `SendTerminalSequence` 送同樣顏色的 VT 序列 `ESC ]4;<n>;rgb:rr/gg/bb ESC \`（OSC 4）。注意 VT 的色號是 RGB 位元順序（1 紅、4 藍），主控台是 BGR（1 藍、4 紅），所以主控台的 2、3、4、1、6、5 要寫成 VT 的 2、6、1、4、3、5，結束時送 `ESC ]104;<n> ESC \`（OSC 104，還原）。API 必須先做：conhost 也會執行 OSC 4，先送序列的話存下來的就已經是新顏色。送出前暫時打開輸出的 `ENABLE_VIRTUAL_TERMINAL_PROCESSING`，不支援 VT 的主控台就不送。
-- `DrawPlayers` 和 `DrawStatus` 依 `playerCount` 繪製。側欄每人一行，方向取自 `goalSideTable`。`DrawWalls` 把牆畫成淺灰（`COLOR_WALL`）背景的空白實心條；牆不用玩家色，棋子貼著牆時才不會連成一塊（和主選單標題一樣，不用方塊字元，避免代碼頁 950 下寬度跑掉）。側欄與結算共用 `DrawPlayerBanner`。
+- `DrawBoardRow` 的上、下邊整格為暗紅、暗藍，四人局才加上左暗黃、右暗紫，四角優先採用上、下邊色；其他格子用 `tileInk`，溝槽就是黑色底，不畫錨點；列號、欄號用灰色。格子原本是 Windows 預設的灰（767676），配黑溝對比太強，十字路口會看到閃爍的假點（Hermann 格子錯覺）；起點邊用預設的紅、藍又太搶眼，棋子站上去不好找。16 色裡沒有這些暗色，所以 `InitializeRenderer` 呼叫 `SetBoardPalette`，用 `SetConsoleScreenBufferInfoEx` 改調色盤：第 2 格（綠，別處沒用到）改成格子的 404040，紅、藍、棕、紫四格改成低飽和的暗色（`RGB_EDGE_P1`–`P4`），結束時 `ShutdownRenderer` 把存下的整張調色盤寫回去。課程的 Kernel32.lib 沒有這兩個函式，所以和 Winsock 一樣用 `LoadLibraryA`/`GetProcAddress` 取得；取不到或失敗時 `tileInk` 維持 `COLOR_TILE_PLAIN`（預設灰），起點邊就是預設的紅、藍。`Get` 回傳的視窗矩形是含右下界的、`Set` 卻當成不含，所以送回前把右、下各加 1，否則視窗每次縮一格。Windows Terminal 有自己的配色表，不理會這個 API（讀回來是改過的值，畫出來仍是原色），所以接著用 `SendTerminalSequence` 送同樣顏色的 VT 序列 `ESC ]4;<n>;rgb:rr/gg/bb ESC \`（OSC 4），結束時送 `ESC ]104;<n> ESC \`（OSC 104，還原）。API 必須先做：conhost 也會執行 OSC 4，先送序列的話存下來的就已經是新顏色。送出前暫時打開輸出的 `ENABLE_VIRTUAL_TERMINAL_PROCESSING`，不支援 VT 的主控台就不送。
+- `DrawPlayers` 和 `DrawStatus` 依 `playerCount` 繪製。側欄每人一行，方向取自 `goalSideTable`。`DrawWalls` 依 `wallOwner` 取玩家亮色，把牆畫成背景色的空白實心條（牆在溝裡、棋子在格子中間，中間隔一欄格子色）（和主選單標題一樣，不用方塊字元，避免代碼頁 950 下寬度跑掉）。側欄與結算共用 `DrawPlayerBanner`。
 - 可走提示只在移動模式由 `DrawSelection` 畫出，放牆模式不顯示。
 - 選格、可走提示與上一步都是格子中央 `MARK_W`（2）× 1 的色塊（`MarkPosition`），小版面剛好蓋滿整格：可走為綠，選中的可走格為白色加左右各一格綠框，選中其他格為白，上一步為黑。小版面選到棋子時改印 `><`（黑字、玩家色底），免得白塊蓋掉棋子。放牆預覽是和牆一樣粗的實心綠條，非法時改成紅底 `!`，已放的牆優先顯示，左側與上方另標出錨點和方向。
-- 輪到的玩家（有勝者時改為勝者，見 `FocusSeat`）在側欄該行前加 `>`，名字反白。棋盤上不印代號：`DrawPlayers` 把棋子畫成格子中間的圓角方塊。一格 6 × 3 字元約 60 × 60 像素，棋子是 `PAWN_W`（4）欄寬、上半行＋一整行＋下半行的 40 × 40 方塊：上下兩行用半格字元（`▄` U+2584、`▀` U+2580，前景是棋子亮色、背景是 `CellInk` 給的格子色），且只畫中間兩欄，四角各少 10 × 10 像素，看起來就是圓角。因為要畫這兩個字元，`PresentFrame` 改用 `WriteConsoleOutputW`：`glyphWord` 放 UTF-16，ASCII 字元的值不變，所以 `PrintAt` 等照舊；用 A 版本的話，代碼頁 950 會把它們當 Big5 位元組。傳統 conhost 在代碼頁 950 下會用中文字型畫這兩個字元，寬度與高度都不對，所以只有在 Windows Terminal（它會設定環境變數 `WT_SESSION`，`InitializeRenderer` 據此設 `halfBlocksOk`）才畫圓角，conhost 改畫 4 × 3 的實心方塊。小版面格子只有 2 × 1，棋子就是整格亮色，路口也不畫小方點（會和格子一樣大）。反白是把前景色左移 4 位元當背景色（屬性的 bit 4–7）。
+- 輪到的玩家（有勝者時改為勝者，見 `FocusSeat`）在側欄該行前加 `>`，名字反白。棋盤上不印代號：`DrawPlayers` 把棋子畫成格子中間 `PAWN_W`（4）欄寬、整格高的亮色塊（淺紅、淺藍、黃、淺紫），左右各露一欄格子色，看起來像放在格子上的棋子；站在暗色起點邊上也很明顯。小版面格子只有 2 欄，棋子就是整格。反白是把前景色左移 4 位元當背景色（屬性的 bit 4–7）。
 - 側欄下半是 `DrawLegend`（圖例：`LegendMark` 畫一段格子色加中央色塊，和棋盤上一樣）和 `DrawControls`（按鍵用主選單的灰底鍵帽），兩者以 `PanelPair` 對齊成兩欄。
 - 側欄庫存畫成長條：剩幾道就幾個玩家色的 `|`，用掉的畫灰色 `.`，總數依人數取 `WALLS_2P` 或 `WALLS_4P`。
-- 上一步：`RunMatch` 在 `ApplyAction` 成功後呼叫 `NoteLastAction`，記下移動前的格號或新牆的錨點。這是畫面狀態，放在 Renderer，不進 `GameState`，連線時也不傳。移動畫成原格子中央的黑色色塊；最新的牆在淺灰條上加放牆者顏色的 `=` 或 `|` 條紋。新局由 `ClearLastAction` 清掉。
+- 上一步：`RunMatch` 在 `ApplyAction` 成功後呼叫 `NoteLastAction`，記下移動前的格號或新牆的錨點。這是畫面狀態，放在 Renderer，不進 `GameState`，連線時也不傳。移動畫成原格子中央的黑色色塊；最新的牆在實心條上加黑色 `=` 或 `|` 條紋。新局由 `ClearLastAction` 清掉。
 
 ### 主控台繪製
 
@@ -226,7 +226,7 @@ flowchart TD
 新  ReadLocalAction → RefreshLayout → UpdateSelection → 有變化才組合畫面
     → DrawBoardSelection → DrawBoard（ClearBackBuffer、標籤、棋格、玩家、側欄）
     → DrawSelection → DrawWalls → DrawActionMessage → PresentFrame
-    → WriteFrameBlock → WriteConsoleOutputW
+    → WriteFrameBlock → WriteConsoleOutputA
 ```
 
 - `RunMatch` 將上一次的錯誤碼交給輸入端。新回合、被拒的動作和恢復遊戲都先組好選取與訊息，固定牆最後蓋過衝突的預覽，只走訪一次牆表。選取改變或繼續遊戲時清除訊息。
