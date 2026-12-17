@@ -173,6 +173,6 @@ python -m unittest discover server -v
 
 在穩定的 74 × 25 和 110 × 43 視窗各做一次。避開啟動、縮放與離開階段。雙人開局停在 P2，從等待輸入開始觀察，到下一次等待輸入為止。
 
-1. 在 `WriteFrameBlock` 的 `invoke WriteConsoleOutputA`、`RefreshViewport` 的視窗查詢及 `ChooseLayout` 設中斷點。按一次 `W`，預期查詢 1 次、輸出 1 次、選版面 0 次。按無效鍵時查詢 1 次、輸出 0 次。主程式沒有 `Clrscr` 呼叫。
+1. 在 `WriteFrameBlock` 的 `invoke WriteConsoleOutputA`、`RefreshViewport` 的視窗查詢及 `ChooseLayout` 設中斷點。按一次 `W`，預期查詢 1 次、輸出 1 次、選版面 0 次，且 `WriteConsoleOutputA` 的目的矩形只涵蓋游標前後兩格附近，不是整個 110 × 43。按無效鍵時查詢 1 次、輸出 0 次。主程式沒有 `Clrscr` 呼叫。
 2. 查看來源大小 (110,43)、來源原點 (0,0) 與目的矩形。剛好 74 × 25 時，右下為 (Left + 73, Top + 24)。若視窗大於緩衝區，首次顯示、視窗改變或失敗重試才可能有額外的外圍清理。
 3. 在 `BuildLegalMoves`、`ValidateWall` 和 `DrawWalls` 設中斷點。移動游標不重建落點，放牆換位置或方向才重驗預覽，固定牆每幀只畫一次。按 `Enter` 時仍須進入 `ApplyAction` 的正式驗證。

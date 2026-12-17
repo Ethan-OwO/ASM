@@ -16,6 +16,8 @@ ENDIF
 BLANK_CELL EQU (COLOR_TEXT SHL 16) + ' '
 .data?
     backBuffer      CHAR_INFO BUFFER_SIZE DUP(<>)
+    ; what the console shows now; valid only while frameValid = 1
+    frontBuffer     CHAR_INFO BUFFER_SIZE DUP(<>)
     savedCursor     CONSOLE_CURSOR_INFO <>
     viewport        SMALL_RECT <>
 .data
@@ -27,8 +29,12 @@ BLANK_CELL EQU (COLOR_TEXT SHL 16) + ' '
     frameValid      DWORD 0
     viewWidth       DWORD 0
     viewHeight      DWORD 0
+    ; bounding box of the cells that differ between backBuffer and frontBuffer (inclusive)
+    dirtyLeft       DWORD 0
+    dirtyTop        DWORD 0
+    dirtyRight      DWORD 0
+    dirtyBottom     DWORD 0
     bufferSize      COORD <BUFFER_WIDTH, BUFFER_HEIGHT>
-    bufferOrigin    COORD <0, 0>
 
 .code
 ; InitializeRenderer - save console settings, request resize events and hide the cursor
@@ -246,18 +252,23 @@ blockDone:
     ret
 PaintBlock ENDP
 
-; WriteFrameBlock - submit the buffer at a window-relative position, clipped to the view
-; in:  screenX, screenY (inside the visible window)
+; WriteFrameBlock - submit a part of the buffer at a window-relative position, clipped to the view
+; in:  screenX, screenY (inside the visible window), sourceX, sourceY, spanX, spanY (part of backBuffer)
 ; out: EAX = 1 complete, 0 failed or clipped during resize
 ; clobbers: eax, ecx, edx, flags
-WriteFrameBlock PROC USES ebx esi, screenX:DWORD, screenY:DWORD
-    LOCAL region:SMALL_RECT
+WriteFrameBlock PROC USES ebx esi, screenX:DWORD, screenY:DWORD, sourceX:DWORD, sourceY:DWORD, spanX:DWORD, spanY:DWORD
+    LOCAL region:SMALL_RECT, sourceOrigin:COORD
 
+    mov eax, sourceX
+    mov sourceOrigin.X, ax
+    mov eax, sourceY
+    mov sourceOrigin.Y, ax
     ; Right and Bottom are inclusive. Keep the expected bounds across the API call.
     movzx eax, viewport.Left
     add eax, screenX
     mov region.Left, ax
-    add eax, BUFFER_WIDTH - 1
+    add eax, spanX
+    dec eax
     movzx edx, viewport.Right
     cmp eax, edx
     jbe rightReady
@@ -267,7 +278,8 @@ rightReady:
     movzx eax, viewport.Top
     add eax, screenY
     mov region.Top, ax
-    add eax, BUFFER_HEIGHT - 1
+    add eax, spanY
+    dec eax
     movzx edx, viewport.Bottom
     cmp eax, edx
     jbe bottomReady
@@ -276,7 +288,7 @@ bottomReady:
     mov region.Bottom, ax
     mov ebx, DWORD PTR region.Left
     mov esi, DWORD PTR region.Right
-    invoke WriteConsoleOutputA, outputHandle, ADDR backBuffer, bufferSize, bufferOrigin, ADDR region
+    invoke WriteConsoleOutputA, outputHandle, ADDR backBuffer, bufferSize, sourceOrigin, ADDR region
     test eax, eax
     jz incompleteBlock
     cmp ebx, DWORD PTR region.Left
@@ -290,7 +302,68 @@ incompleteBlock:
     ret
 WriteFrameBlock ENDP
 
-; PresentFrame - write the complete game area once, including the compact margins
+; FindDirtyRect - compare backBuffer with frontBuffer and box the cells that changed
+; in:  none
+; out: EAX = 1 and dirtyLeft..dirtyBottom set if anything changed, 0 if the frames match
+; clobbers: eax, ecx, edx, flags
+FindDirtyRect PROC USES ebx esi edi
+    mov dirtyLeft, BUFFER_WIDTH
+    mov dirtyTop, BUFFER_HEIGHT
+    mov dirtyRight, 0
+    mov dirtyBottom, 0
+    xor ebx, ebx                ; cell index
+    xor ecx, ecx                ; column
+    xor edx, edx                ; row
+compareCell:
+    mov eax, DWORD PTR backBuffer[ebx*SIZEOF CHAR_INFO]
+    cmp eax, DWORD PTR frontBuffer[ebx*SIZEOF CHAR_INFO]
+    je nextCell
+    ; widen the box to include (column, row); rows only grow, so Bottom is always this row
+    cmp ecx, dirtyLeft
+    jae leftReady
+    mov dirtyLeft, ecx
+leftReady:
+    cmp ecx, dirtyRight
+    jbe rightKept
+    mov dirtyRight, ecx
+rightKept:
+    cmp edx, dirtyTop
+    jae topReady
+    mov dirtyTop, edx
+topReady:
+    mov dirtyBottom, edx
+nextCell:
+    inc ebx
+    inc ecx
+    cmp ecx, BUFFER_WIDTH
+    jb sameRow
+    xor ecx, ecx
+    inc edx
+sameRow:
+    cmp ebx, BUFFER_SIZE
+    jb compareCell
+    xor eax, eax
+    cmp dirtyTop, BUFFER_HEIGHT
+    je dirtyDone
+    mov eax, 1
+dirtyDone:
+    ret
+FindDirtyRect ENDP
+
+; SaveFrontBuffer - remember the frame that is now on the console
+; in:  none
+; out: none
+; clobbers: ecx, flags
+SaveFrontBuffer PROC USES esi edi
+    mov esi, OFFSET backBuffer
+    mov edi, OFFSET frontBuffer
+    mov ecx, BUFFER_SIZE
+    cld
+    rep movsd
+    ret
+SaveFrontBuffer ENDP
+
+; PresentFrame - show the composed frame; only the changed cells once the console is in sync
 ; in:  none
 ; out: EAX = 1 complete, 0 unavailable or incomplete
 ; clobbers: eax, ecx, edx, flags
@@ -299,11 +372,39 @@ PresentFrame PROC USES esi edi
     je frameFailed
     cmp viewHeight, 0
     je frameFailed
-    invoke WriteFrameBlock, 0, 0
+    cmp frameValid, 0
+    je fullFrame
+    ; Rewriting all 4,730 cells for a one-cell cursor move makes the console repaint
+    ; the whole window, which shows as flicker. Send only the box around the changes.
+    call FindDirtyRect
+    test eax, eax
+    jz frameComplete
+    ; changes outside a compact window are not visible; WriteFrameBlock clips the far edges
+    mov eax, dirtyLeft
+    cmp eax, viewWidth
+    jae changesHidden
+    mov eax, dirtyTop
+    cmp eax, viewHeight
+    jae changesHidden
+    mov esi, dirtyRight
+    sub esi, dirtyLeft
+    inc esi
+    mov edi, dirtyBottom
+    sub edi, dirtyTop
+    inc edi
+    invoke WriteFrameBlock, dirtyLeft, dirtyTop, dirtyLeft, dirtyTop, esi, edi
     test eax, eax
     jz frameFailed
-    cmp frameValid, 0
-    jne frameComplete
+changesHidden:
+    call SaveFrontBuffer
+    jmp frameComplete
+
+fullFrame:
+    invoke WriteFrameBlock, 0, 0, 0, 0, BUFFER_WIDTH, BUFFER_HEIGHT
+    test eax, eax
+    jz frameFailed
+    ; the margin pass below reuses backBuffer, so save the frame first
+    call SaveFrontBuffer
     ; A shifted, oversized viewport can expose old rows or columns outside the
     ; game area. Only on a viewport change, reuse the scratch frame for margins.
     cmp viewWidth, BUFFER_WIDTH
@@ -317,7 +418,7 @@ clearMargins:
 nextMargin:
     cmp esi, viewWidth
     jae nextMarginRow
-    invoke WriteFrameBlock, esi, edi
+    invoke WriteFrameBlock, esi, edi, 0, 0, BUFFER_WIDTH, BUFFER_HEIGHT
     test eax, eax
     jz frameFailed
     add esi, BUFFER_WIDTH

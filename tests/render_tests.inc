@@ -3,7 +3,7 @@
     edgeSample BYTE "XYZ",0
 
 .code
-; TestBuffer - check cell packing, row limits and clipped rectangles
+; TestBuffer - check cell packing, row limits, clipped rectangles and the dirty box
 ; in:  none
 ; out: EAX = 1 pass, 0 fail
 ; clobbers: eax, ecx, edx, flags
@@ -68,6 +68,25 @@ TestBuffer PROC USES edi
     cmp DWORD PTR [edi - SIZEOF CHAR_INFO], BLANK_CELL
     jne bufferFailed
     cmp DWORD PTR [edi - (BUFFER_WIDTH - 2) * SIZEOF CHAR_INFO], BLANK_CELL
+    jne bufferFailed
+
+    ; dirty box: nothing after a save, then exactly the cells written since
+    call SaveFrontBuffer
+    call FindDirtyRect
+    test eax, eax
+    jnz bufferFailed
+    invoke PrintAt, 5, 3, COLOR_P1, ADDR edgeSample
+    invoke PaintBlock, 2, 10, 1, 1, COLOR_P1, '#'
+    call FindDirtyRect
+    test eax, eax
+    jz bufferFailed
+    cmp dirtyLeft, 2
+    jne bufferFailed
+    cmp dirtyTop, 3
+    jne bufferFailed
+    cmp dirtyRight, 7
+    jne bufferFailed
+    cmp dirtyBottom, 10
     jne bufferFailed
     mov eax, 1
     ret
