@@ -143,7 +143,7 @@ MODE_ONLINE         EQU 3       ; 2P or 4P through the relay server
 ;   Q__  player left            S12 / E?_  relay only: start as seat 1 of 2 / join refused
 NET_MSG_LEN         EQU 4
 NET_DEFAULT_PORT    EQU 7777
-NET_DEFAULT_HOST    TEXTEQU <"127.0.0.1">   ; put the relay VM's external IP here for demos
+NET_DEFAULT_HOST    TEXTEQU <"34.187.172.23">   ; relay VM on GCP (static IP); type 127.0.0.1 for a local relay
 NET_HOST_MAX        EQU 63      ; server name or address typed in the online menu
 NET_ROOM_MAX        EQU 8       ; room code: 1..8 letters or digits
 NET_POLL_MS         EQU 50      ; how long one wait for network data may block the key check
