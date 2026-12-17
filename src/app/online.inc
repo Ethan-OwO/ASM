@@ -133,7 +133,7 @@ playersCursor:
     invoke PrintAt, eax, MENU_Y + 2, COLOR_TEXT, ADDR inputCursor
 drawServer:
     cmp lobbyStage, LOBBY_SERVER
-    jb lobbyComposed
+    jb drawStatus
     invoke PrintAt, MENU_X, MENU_Y + 3, COLOR_TEXT, ADDR askServerText
     invoke PrintAt, eax, MENU_Y + 3, COLOR_TEXT, ADDR defaultHost
     invoke PrintAt, eax, MENU_Y + 3, COLOR_TEXT, ADDR askServerTail
@@ -141,7 +141,7 @@ drawServer:
     cmp lobbyStage, LOBBY_SERVER
     jne drawRoom
     invoke PrintAt, eax, MENU_Y + 3, COLOR_TEXT, ADDR inputCursor
-    jmp lobbyComposed
+    jmp drawStatus
 drawRoom:
     invoke PrintAt, MENU_X, MENU_Y + 4, COLOR_TEXT, ADDR askRoomText
     invoke PrintAt, eax, MENU_Y + 4, COLOR_TEXT, ADDR roomInput
