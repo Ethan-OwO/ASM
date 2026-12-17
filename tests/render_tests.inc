@@ -1,0 +1,154 @@
+; These tests use the real scratch frame but never present it to the console.
+.data
+    edgeSample BYTE "XYZ",0
+
+.code
+; TestBuffer - check cell packing, row limits and clipped rectangles
+; in:  none
+; out: EAX = 1 pass, 0 fail
+; clobbers: eax, ecx, edx, flags
+TestBuffer PROC USES edi
+    call ClearBackBuffer
+    invoke BufferAddress, 0, 0
+    cmp eax, OFFSET backBuffer
+    jne bufferFailed
+    invoke BufferAddress, BUFFER_WIDTH - 1, BUFFER_HEIGHT - 1
+    mov edi, OFFSET backBuffer
+    add edi, (BUFFER_SIZE - 1) * SIZEOF CHAR_INFO
+    cmp eax, edi
+    jne bufferFailed
+    invoke BufferAddress, -1, 1
+    test eax, eax
+    jnz bufferFailed
+    invoke BufferAddress, 0, -1
+    test eax, eax
+    jnz bufferFailed
+    invoke BufferAddress, BUFFER_WIDTH, 0
+    test eax, eax
+    jnz bufferFailed
+    invoke BufferAddress, 0, BUFFER_HEIGHT
+    test eax, eax
+    jnz bufferFailed
+
+    invoke PrintAt, -1, 1, COLOR_P1, ADDR edgeSample
+    invoke PaintBlock, BUFFER_WIDTH, 0, 1, 1, COLOR_P1, '#'
+    invoke PaintBlock, 0, 0, -1, 1, COLOR_P1, '#'
+    mov edi, OFFSET backBuffer
+    mov eax, BLANK_CELL
+    mov ecx, BUFFER_SIZE
+    cld
+    repe scasd
+    jne bufferFailed
+
+    invoke PrintAt, BUFFER_WIDTH - 1, 0, COLOR_TOP, ADDR edgeSample
+    cmp eax, BUFFER_WIDTH
+    jne bufferFailed
+    mov edi, OFFSET backBuffer
+    add edi, BUFFER_WIDTH * SIZEOF CHAR_INFO
+    cmp DWORD PTR [edi - SIZEOF CHAR_INFO], (COLOR_TOP SHL 16) + 'X'
+    jne bufferFailed
+    cmp DWORD PTR [edi], BLANK_CELL
+    jne bufferFailed
+    invoke PutNumberAt, 0, 0, COLOR_BOTTOM, 10
+    cmp DWORD PTR backBuffer, (COLOR_BOTTOM SHL 16) + '1'
+    jne bufferFailed
+    cmp DWORD PTR backBuffer[SIZEOF CHAR_INFO], (COLOR_BOTTOM SHL 16) + '0'
+    jne bufferFailed
+
+    invoke PaintBlock, BUFFER_WIDTH - 2, BUFFER_HEIGHT - 2, 7FFFFFFFh, 7FFFFFFFh, COLOR_LEFT, '#'
+    mov edi, OFFSET backBuffer
+    add edi, (BUFFER_SIZE - 2) * SIZEOF CHAR_INFO
+    mov eax, (COLOR_LEFT SHL 16) + '#'
+    cmp [edi], eax
+    jne bufferFailed
+    cmp [edi + SIZEOF CHAR_INFO], eax
+    jne bufferFailed
+    cmp [edi - BUFFER_WIDTH * SIZEOF CHAR_INFO], eax
+    jne bufferFailed
+    cmp DWORD PTR [edi - SIZEOF CHAR_INFO], BLANK_CELL
+    jne bufferFailed
+    cmp DWORD PTR [edi - (BUFFER_WIDTH - 2) * SIZEOF CHAR_INFO], BLANK_CELL
+    jne bufferFailed
+    mov eax, 1
+    ret
+bufferFailed:
+    xor eax, eax
+    ret
+TestBuffer ENDP
+
+; TestRenderer - check both layouts, selection layers and read-only game access
+; in:  none
+; out: EAX = 1 pass, 0 fail
+; clobbers: eax, ecx, edx, flags
+TestRenderer PROC USES ebx esi edi
+    LOCAL fixture:GameState, snapshot:GameState, sel:SelectionState
+
+    lea ebx, fixture
+    invoke InitializeGame, ebx, PLAYERS_4P
+    mov fixture.wallAt, WALL_HORIZONTAL
+    mov fixture.wallOwner, PLAYER_TWO
+    mov esi, ebx
+    lea edi, snapshot
+    mov ecx, SIZEOF GameState
+    cld
+    rep movsb
+
+    invoke ChooseLayout, COMPACT_WIDTH - 1, COMPACT_HEIGHT
+    cmp layoutReady, 0
+    jne renderFailed
+    invoke ChooseLayout, BUFFER_WIDTH, BUFFER_HEIGHT
+    invoke PrepareTurn, ebx
+    invoke ResetSelection, ebx, FIRST_PLAYER, ADDR sel
+    invoke DrawBoardSelection, ebx, ADDR sel, RESULT_OK
+    invoke GridToScreen, P2_START_ROW, P2_START_COL
+    add edx, TILE_H / 2
+    invoke BufferAddress, eax, edx
+    mov esi, eax
+    cmp DWORD PTR [esi], (COLOR_TITLE SHL 16) + '>'
+    jne renderFailed
+
+    invoke ChooseLayout, COMPACT_WIDTH, COMPACT_HEIGHT
+    invoke UpdateSelection, ADDR sel, CMD_UP
+    invoke DrawBoardSelection, ebx, ADDR sel, RESULT_OK
+    cmp DWORD PTR [esi], BLANK_CELL
+    jne renderFailed
+    invoke GridToScreen, P2_START_ROW - 1, P2_START_COL
+    invoke BufferAddress, eax, edx
+    cmp DWORD PTR [eax], (COLOR_VALID_CURSOR SHL 16) + '['
+    jne renderFailed
+
+    invoke UpdateSelection, ADDR sel, CMD_TOGGLE_WALL
+    mov sel.selRow, 0
+    mov sel.selCol, 0
+    invoke DrawBoardSelection, ebx, ADDR sel, ERR_WALL_OCCUPIED
+    invoke BufferAddress, ORIGIN_X, ORIGIN_Y + SMALL_TILE_H
+    cmp DWORD PTR [eax], (COLOR_P2 SHL 16) + '='
+    jne renderFailed
+    invoke BufferAddress, ORIGIN_X - 3, ORIGIN_Y + SMALL_TILE_H
+    cmp DWORD PTR [eax], (COLOR_INVALID SHL 16) + '!'
+    jne renderFailed
+    invoke BufferAddress, ORIGIN_X, footerY
+    mov esi, eax
+    cmp DWORD PTR [esi], (COLOR_INVALID SHL 16) + 'I'
+    jne renderFailed
+    invoke UpdateSelection, ADDR sel, CMD_RIGHT
+    invoke UpdateSelection, ADDR sel, CMD_ROTATE_WALL
+    invoke DrawBoardSelection, ebx, ADDR sel, RESULT_OK
+    cmp DWORD PTR [esi], BLANK_CELL
+    jne renderFailed
+    invoke BufferAddress, ORIGIN_X + 2 * SMALL_TILE_W + GAP_W, ORIGIN_Y
+    cmp DWORD PTR [eax], (COLOR_VALID SHL 16) + ':'
+    jne renderFailed
+
+    mov esi, ebx
+    lea edi, snapshot
+    mov ecx, SIZEOF GameState
+    cld
+    repe cmpsb
+    jne renderFailed
+    mov eax, 1
+    ret
+renderFailed:
+    xor eax, eax
+    ret
+TestRenderer ENDP

@@ -1,6 +1,6 @@
 ; Match: the game loop. Sits above every other module and connects action sources to GameManager.
 ;
-;   draw -> GetNextAction (by current player's source) -> ApplyAction -> win check
+;   GetNextAction (including local rendering) -> ApplyAction -> win check
 ;
 ; Rules and commit never know where an action came from; to change sources, edit playerSource:
 ;   local 2P   every seat SOURCE_LOCAL
@@ -11,10 +11,10 @@
 
 .code
 ; GetNextAction - get the next action from the current player's source
-; in:  pGame (read only), pAction (in: the rejected previous action or ACTION_NONE; out: next action)
+; in:  pGame (read only), pAction (rejected action or ACTION_NONE), errCode
 ; out: none; fills pAction
 ; clobbers: eax, ecx, edx, flags
-GetNextAction PROC, pGame:PTR GameState, pAction:PTR GameAction
+GetNextAction PROC, pGame:PTR GameState, pAction:PTR GameAction, errCode:DWORD
     ; dispatch by compare instead of a function pointer: an indirect INVOKE needs a
     ; TYPEDEF PROTO, and there are only two or three sources
     mov edx, pGame
@@ -24,7 +24,7 @@ GetNextAction PROC, pGame:PTR GameState, pAction:PTR GameAction
     mov eax, playerSource[eax*TYPE DWORD]
     cmp eax, SOURCE_LOCAL
     jne sourceUnavailable
-    invoke ReadLocalAction, pGame, pAction
+    invoke ReadLocalAction, pGame, pAction, errCode
     ret
 sourceUnavailable:
     ; SOURCE_REMOTE: the online version calls ReadRemoteAction(pGame, pAction) here
@@ -58,18 +58,12 @@ startNewGame:
     invoke InitializeGame, ADDR gameData, seatCount
 
 matchLoop:
-    invoke DrawBoard, ADDR gameData
+    ; Keep a rejected wall's anchor and orientation for the next frame.
     cmp lastError, RESULT_OK
-    jne showActionError
-    ; nothing was rejected: the next player starts from a fresh selection
+    jne askAction
     mov action.actKind, ACTION_NONE
-    jmp askAction
-showActionError:
-    ; action still holds the rejected try, so a rejected wall can be reopened in place
-    invoke DrawActionMessage, lastError
 askAction:
-    invoke GetNextAction, ADDR gameData, ADDR action
-    mov lastError, RESULT_OK
+    invoke GetNextAction, ADDR gameData, ADDR action, lastError
     cmp action.actKind, ACTION_NEW_GAME
     je startNewGame
     cmp action.actKind, ACTION_QUIT
@@ -82,8 +76,7 @@ askAction:
     cmp gameData.winner, NO_PLAYER
     je matchLoop
 
-    invoke DrawBoard, ADDR gameData
-    invoke ShowGameOverMenu, gameData.winner
+    invoke ShowMatchMenu, ADDR gameData, NULL
     cmp eax, CMD_NEW_GAME
     je startNewGame
     cmp eax, CMD_QUIT
@@ -92,9 +85,6 @@ backToMenu:
     mov eax, 1
     ret
 exitApp:
-    mov eax, COLOR_TEXT
-    call SetTextColor
-    call Clrscr
     mov eax, MODE_QUIT
     ret
 RunMatch ENDP

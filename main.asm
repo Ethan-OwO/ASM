@@ -11,11 +11,12 @@ INCLUDE src\config.inc
 ; out: exits the process
 ; clobbers: eax, ecx, edx, flags
 main PROC
+    call InitializeRenderer
+    test eax, eax
+    jz quitGame
 IF RUN_BOARD_TESTS
     invoke InitializeGame, ADDR gameData, PLAYERS_2P
-    invoke DrawBoard, ADDR gameData
     call RunBoardTests
-    call WaitMsg
 ENDIF
 menuLoop:
     call ShowMainMenu
@@ -26,6 +27,7 @@ menuLoop:
     je quitGame
     jmp menuLoop
 quitGame:
+    call ShutdownRenderer
     exit
 main ENDP
 
@@ -38,7 +40,8 @@ INCLUDE src\rules\path.inc
 INCLUDE src\rules\rules.inc
 ; GameManager: the only module that commits changes to the real game
 INCLUDE src\game\game.inc
-; Input, Renderer, Menu: keyboard and console screen
+; Console buffer, input, renderer and menus
+INCLUDE src\ui\buffer.inc
 INCLUDE src\ui\input.inc
 INCLUDE src\ui\render.inc
 INCLUDE src\ui\menu.inc
@@ -46,6 +49,7 @@ INCLUDE src\ui\menu.inc
 INCLUDE src\app\match.inc
 IF RUN_BOARD_TESTS
     INCLUDE tests\path_tests.inc
+    INCLUDE tests\render_tests.inc
     INCLUDE tests\board_tests.inc
 ENDIF
 

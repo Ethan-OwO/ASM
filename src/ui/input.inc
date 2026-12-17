@@ -1,7 +1,7 @@
 ; Input: keys -> GameAction (Phase 5).
 ; May change UI selection state only (cursor, mode, wall kind), never the real game.
 ;
-; ReadLocalAction is the only entry point and its interface is fixed:
+; ReadLocalAction is the local action source:
 ;   GetNextAction in match.inc calls it for SOURCE_LOCAL seats;
 ;   the online version calls ReadRemoteAction there instead, producing the same GameAction.
 
@@ -38,20 +38,20 @@ ResetSelection ENDP
 
 ; ReadKeyEvent - wait for the next key press; keys typed meanwhile stay queued
 ; in:  none
-; out: AL = ASCII code (0 for arrows and other special keys), AH = scan code
+; out: AL = ASCII, AH = scan code, EAX = 0 on resize or -1 on error
 ; clobbers: eax, ecx, edx, flags
-ReadKeyEvent PROC USES ebx
+ReadKeyEvent PROC
     LOCAL rec:INPUT_RECORD, count:DWORD
     ; Irvine ReadChar flushes the input buffer on every poll, so a key that arrives
     ; during a poll is lost. ReadConsoleInput takes one event at a time instead.
-    invoke GetStdHandle, STD_INPUT_HANDLE
-    mov ebx, eax
 nextEvent:
-    invoke ReadConsoleInput, ebx, ADDR rec, 1, ADDR count
+    invoke ReadConsoleInput, inputHandle, ADDR rec, 1, ADDR count
     test eax, eax
     jz noKeyEvent
     cmp count, 0
     je nextEvent
+    cmp rec.EventType, WINDOW_BUFFER_SIZE_EVENT
+    je resizeEvent
     cmp rec.EventType, KEY_EVENT
     jne nextEvent
     cmp rec.Event.bKeyDown, 0
@@ -68,17 +68,22 @@ keyEventReady:
     mov al, rec.Event.uChar.AsciiChar
     mov ah, BYTE PTR rec.Event.wVirtualScanCode
     ret
-noKeyEvent:
+resizeEvent:
     xor eax, eax
+    ret
+noKeyEvent:
+    mov eax, CMD_INPUT_ERROR
     ret
 ReadKeyEvent ENDP
 
 ; ReadCommand - read one key via ReadKeyEvent and map it to a CMD_* code
 ; in:  none
-; out: EAX = CMD_NONE or CMD_UP..CMD_QUIT
+; out: EAX = CMD_NONE, CMD_UP..CMD_QUIT or CMD_INPUT_ERROR
 ; clobbers: eax, ecx, edx, flags
 ReadCommand PROC
     call ReadKeyEvent
+    cmp eax, CMD_INPUT_ERROR
+    je commandDone
     test al, al
     jz checkScanCode
     cmp al, 0E0h
@@ -161,6 +166,7 @@ cmdMainMenu:
     ret
 cmdQuit:
     mov eax, CMD_QUIT
+commandDone:
     ret
 ReadCommand ENDP
 
@@ -283,11 +289,10 @@ noSelectionChange:
 UpdateSelection ENDP
 
 ; ReadLocalAction - let the current player pick an action with the keyboard
-; in:  pGame (read only; currentPlayer is the one to move),
-;      pAction (in: the rejected previous action or ACTION_NONE; out: next action)
+; in:  pGame (read only), pAction (rejected action or ACTION_NONE), errCode
 ; out: none; fills pAction
 ; clobbers: eax, ecx, edx, flags
-ReadLocalAction PROC USES ebx esi edi, pGame:PTR GameState, pAction:PTR GameAction
+ReadLocalAction PROC USES ebx esi edi, pGame:PTR GameState, pAction:PTR GameAction, errCode:DWORD
     LOCAL sel:SelectionState
 
     mov esi, pGame
@@ -295,12 +300,17 @@ ReadLocalAction PROC USES ebx esi edi, pGame:PTR GameState, pAction:PTR GameActi
     mov ecx, [esi].GameState.currentPlayer
     invoke ResetSelection, esi, ecx, ADDR sel
 
+    cmp errCode, RESULT_OK
+    jne retryAction
+    invoke PrepareTurn, esi
+    jmp redrawSelection
+retryAction:
     ; a rejected wall reopens wall mode on the same anchor and orientation
     cmp [edi].GameAction.actKind, ACTION_WALL
-    jne selectionReady
+    jne redrawSelection
     invoke IsInsideAnchor, [edi].GameAction.actRow, [edi].GameAction.actCol
     test eax, eax
-    jz selectionReady
+    jz redrawSelection
     mov sel.selMode, SEL_WALL
     mov eax, [edi].GameAction.actRow
     mov sel.selRow, eax
@@ -308,52 +318,52 @@ ReadLocalAction PROC USES ebx esi edi, pGame:PTR GameState, pAction:PTR GameActi
     mov sel.selCol, eax
     mov eax, [edi].GameAction.actWall
     mov sel.selWall, eax
-selectionReady:
-    invoke DrawSelection, esi, ADDR sel
+redrawSelection:
+    invoke DrawBoardSelection, esi, ADDR sel, errCode
+    call PresentFrame
 
 readActionLoop:
     call ReadCommand
+    cmp eax, CMD_INPUT_ERROR
+    je exitAppSelection
     mov ebx, eax
-    ; while the console is too small the board is hidden: ignore game keys,
-    ; redraw on any key so play resumes once the window is enlarged, Esc returns to the menu
-    invoke IsBoardVisible
+    call IsBoardVisible
     test eax, eax
     jz boardHidden
-    ; the window may have shrunk since the last draw: show the message and drop this key
-    invoke FitsWindow
+    ; Drop the first key after shrinking below the minimum, even Esc.
+    call RefreshLayout
+    cmp layoutReady, 0
+    je redrawSelection
+    cmp ebx, CMD_CONFIRM
+    je confirmSelection
+    invoke UpdateSelection, ADDR sel, ebx
     test eax, eax
-    jnz boardVisible
-    invoke DrawBoardSelection, esi, ADDR sel
+    jnz selectionChanged
+    cmp ebx, CMD_CANCEL
+    je pauseSelection
+    cmp frameValid, 0
+    je redrawSelection
     jmp readActionLoop
+
 boardHidden:
     cmp ebx, CMD_CANCEL
     je quitSelection
-    invoke DrawBoardSelection, esi, ADDR sel
-    jmp readActionLoop
-boardVisible:
-    cmp ebx, CMD_CONFIRM
-    je confirmSelection
-
-    invoke UpdateSelection, ADDR sel, ebx
+    call RefreshLayout
     test eax, eax
     jnz redrawSelection
-    cmp ebx, CMD_CANCEL
-    jne readActionLoop
+    jmp readActionLoop
 
-    call ShowPauseMenu
+pauseSelection:
+    invoke ShowMatchMenu, esi, ADDR sel
     cmp eax, CMD_NEW_GAME
     je newGameSelection
     cmp eax, CMD_MAIN_MENU
     je quitSelection
     cmp eax, CMD_QUIT
     je exitAppSelection
-    ; CMD_CANCEL resumes play: redraw board and selection cleanly
-    invoke DrawBoardSelection, esi, ADDR sel
-    jmp readActionLoop
-
-redrawSelection:
-    invoke DrawBoardSelection, esi, ADDR sel
-    jmp readActionLoop
+selectionChanged:
+    mov errCode, RESULT_OK
+    jmp redrawSelection
 
 confirmSelection:
     cmp sel.selMode, SEL_WALL

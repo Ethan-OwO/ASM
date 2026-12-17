@@ -91,11 +91,13 @@ SelectionState ENDS
 | `src/rules/path.inc` | Pathfinding | `HasPathToGoal`（BFS） |
 | `src/rules/rules.inc` | Rules | `BuildLegalMoves`、`ValidateMove`、`CheckWallGeometry`、`ValidateWall` |
 | `src/game/game.inc` | GameManager | `InitializeGame`、`ApplyAction`（驗證 → 提交 → 判勝 / 換手）、`AdvanceTurn` |
+| `src/ui/buffer.inc` | Console | 主控台設定、視窗範圍、靜態緩衝區、字串與矩形寫入、`PresentFrame` |
 | `src/ui/input.inc` | Input | `ResetSelection`、`ReadKeyEvent`（不用 Irvine `ReadChar`：它每次輪詢都清空輸入緩衝，快速連按會掉鍵）、`ReadCommand`、`UpdateSelection`、`ReadLocalAction`（按鍵 → `GameAction`，`Esc` 觸發暫停） |
-| `src/ui/render.inc` | Renderer | 版面、座標換算、畫棋盤 / 牆 / 棋子 / 側欄、`DrawMoveHints`、`DrawMoveCursor`、`DrawWallPreview`、`DrawSelection`、`DrawBoardSelection`、`DrawActionMessage`、`IsBoardVisible`、`FitsWindow` |
-| `src/ui/menu.inc` | Menu | `ShowMainMenu`、`ShowPauseMenu`、`ShowGameOverMenu` |
-| `src/app/match.inc` | Match | `RunMatch` 主迴圈（含新局、結束選單、錯誤訊息提示）、`GetNextAction` 依來源分派 |
+| `src/ui/render.inc` | Renderer | 版面、座標換算、畫棋盤 / 牆 / 棋子 / 側欄、`DrawMoveHints`、`DrawMoveCursor`、`DrawWallPreview`、`DrawSelection`、`DrawBoardSelection`、`DrawActionMessage`、`IsBoardVisible`、`RefreshLayout`、`PrepareTurn` |
+| `src/ui/menu.inc` | Menu | `ShowMainMenu`、`ShowMatchMenu`（暫停與結算） |
+| `src/app/match.inc` | Match | `RunMatch` 主迴圈（含新局、結束選單、傳遞動作錯誤碼）、`GetNextAction` 依來源分派 |
 | `tests/path_tests.inc` | BFS 自測 | `TestPaths` 驗證四個目標邊與候選牆，先於 `board_tests.inc` 引入 |
+| `tests/render_tests.inc` | 畫面自測 | `TestBuffer`、`TestRenderer` 只操作記憶體中的畫面，先於 `board_tests.inc` 引入 |
 | `tests/board_tests.inc` | 自測入口 | `RUN_BOARD_TESTS EQU 1` 時，`RunBoardTests` 以 `ReportBoardTest` 統一輸出各組結果 |
 
 相依方向（只能由上往下呼叫）：
@@ -104,8 +106,9 @@ SelectionState ENDS
 Main → Menu
      → Match → GameManager → Rules → Pathfinding → Board
              │             → Player
-             ├→ Input → Renderer / Menu
-             └→ Renderer → Rules（唯讀） / Board（唯讀）
+             ├→ Input → Menu / Renderer / Console
+             └→ Menu → Renderer → Rules（唯讀） / Board（唯讀）
+                       Renderer → Console
 ```
 
 - 只有 **GameManager** 可以修改正式 `gameData`。
@@ -184,24 +187,90 @@ flowchart TD
 | `InitializeGame` | `pGame, playerCount` | `RESULT_OK` / `ERR_BAD_PLAYER_COUNT` |
 | `ApplyAction` | `pGame, pAction` | `RESULT_OK` / Rules 錯誤碼 / `ERR_BAD_ACTION` / `ERR_GAME_OVER` |
 | `AdvanceTurn` | `pGame` | 無 |
-| `ReadLocalAction` | `pGame, pAction`（進入時為被拒的動作或 `ACTION_NONE`） | 無，寫入 `pAction` |
-| `ShowPauseMenu` | 無 | `EAX = CMD_NEW_GAME / CMD_MAIN_MENU / CMD_QUIT / CMD_CANCEL` |
-| `ShowGameOverMenu` | `winnerId` | `EAX = CMD_NEW_GAME / CMD_MAIN_MENU / CMD_QUIT` |
-| `DrawBoardSelection` | `pGame, pSel` | 無（重畫盤面與選取預覽） |
+| `GetNextAction`、`ReadLocalAction` | `pGame, pAction, errCode`（被拒的動作與錯誤碼，或 `ACTION_NONE` 與 `RESULT_OK`） | 無，寫入 `pAction` |
+| `ShowMatchMenu` | `pGame, pSel`（暫停保留選取，勝利傳 `NULL`） | `EAX = CMD_NEW_GAME / CMD_MAIN_MENU / CMD_QUIT`，暫停時另有 `CMD_CANCEL` |
+| `DrawBoardSelection` | `pGame, pSel, errCode` | 無（組合畫面，由呼叫端提交） |
 | `DrawActionMessage` | `errCode` | 無（在 footer 印出拒絕原因） |
 | `RunMatch` | `mode` | `EAX = MODE_QUIT` 結束程式，或非零回主選單 |
 
 `ShowMainMenu` 接受 `1`、`2`、`Q` 或 `Esc`，忽略未開放的 `3`。`RunMatch` 將 `MODE_LOCAL_2P`、`MODE_LOCAL_4P` 對應到 `PLAYERS_2P`、`PLAYERS_4P`。暫停和結算的 `N` 都沿用這次選擇，呼叫 `InitializeGame` 重設所有座位、庫存、兩張牆表、回合及勝者。`M` 返回主選單重選。
 
-兩種模式都由 `GetNextAction` 呼叫 `ReadLocalAction`，每回合以當前棋子重設游標。`ApplyAction` 拒絕時保留原局並提示同一位玩家；`RunMatch` 把被拒的動作留在 `pAction` 傳回，若是放牆就直接回到放牆模式、停在同一個錨點與方向。成功或新局時 `pAction` 先設為 `ACTION_NONE`。成功後由 `AdvanceTurn` 換手，若移動抵達目標邊則保留當前玩家，直接進入 `ShowGameOverMenu`。勝後再送動作會得到 `ERR_GAME_OVER`。
+兩種模式都由 `GetNextAction` 呼叫 `ReadLocalAction`，每回合以當前棋子重設游標。`ApplyAction` 拒絕時保留原局並提示同一位玩家；`RunMatch` 把被拒的動作留在 `pAction` 傳回，若是放牆就直接回到放牆模式、停在同一個錨點與方向。成功或新局時 `pAction` 先設為 `ACTION_NONE`。成功後由 `AdvanceTurn` 換手，若移動抵達目標邊則保留當前玩家，以空的選取指標進入 `ShowMatchMenu`。勝後再送動作會得到 `ERR_GAME_OVER`。
 
 ### 本機畫面
 
 - `DrawBoardRow` 的上、下邊為紅、藍，四人局才加上左黃、右紫。四角優先採用上、下邊色。
 - `DrawPlayers` 和 `DrawStatus` 依 `playerCount` 繪製。側欄每人一行，方向取自 `goalSideTable`。`DrawWalls` 依 `wallOwner` 取色。側欄與結算共用 `DrawPlayerBanner`。
 - 可走提示只在移動模式由 `DrawSelection` 畫出，放牆模式不顯示。
-- 視窗太小時 `DrawBoard` 清畫面後只印提示，`IsBoardVisible` 回傳 0；`ReadLocalAction` 此時不接受遊戲按鍵，任一鍵重畫（放大視窗後即恢復），`Esc` 回主選單。棋盤畫著時，每次按鍵前先用 `FitsWindow` 重查視窗大小；視窗剛被縮小時，這一鍵不生效，只重畫成提示。
 - 小版面以變色保留游標下的棋子或 `[]`。非法預覽以紅色標示，已放的牆優先顯示，左側與上方另標出錨點和方向。
+
+## 4.3 主控台繪製
+
+### 一次操作如何更新畫面
+
+舊流程在 `FitsWindow` 和 `DrawBoard` 各查一次視窗。`Clrscr` 先清掉玩家看得到的畫面，接著逐列定位、改色、寫字。若主控台在這段期間更新，玩家會看到空白或只有部分棋盤。新流程把清除和繪製移到記憶體，最後才送出完整畫面。
+
+```text
+舊  ReadLocalAction → FitsWindow → DrawBoardSelection → DrawBoard → Clrscr
+    → 標籤、棋格、牆、玩家、側欄逐項輸出 → DrawSelection 再輸出提示
+
+新  ReadLocalAction → RefreshLayout → UpdateSelection → 有變化才組合畫面
+    → DrawBoardSelection → DrawBoard（ClearBackBuffer、標籤、棋格、玩家、側欄）
+    → DrawSelection → DrawWalls → DrawActionMessage → PresentFrame
+    → WriteFrameBlock → WriteConsoleOutputA
+```
+
+- `RunMatch` 將上一次的錯誤碼交給輸入端。新回合、被拒的動作和恢復遊戲都先組好選取與訊息，固定牆最後蓋過衝突的預覽，只走訪一次牆表。選取改變或繼續遊戲時清除訊息。
+- `PrepareTurn` 在新局或成功換手後建立一次合法落點清單，並將 `previewWall` 設為 `WALL_NONE`。同一回合的小版面直接在畫提示時標出選中格。放牆預覽只保存上一組列、欄、方向及驗證結果。換候選時重算，暫停、縮放或被拒後棋局未變就沿用。換局、換手必須經過 `PrepareTurn`，勝利畫面不讀取選取快取。
+- `ApplyAction` 仍呼叫 `ValidateMove` 或 `ValidateWall` 獨立檢查，必要時重跑 BFS。繪圖只讀 `GameState`，所有畫面暫存都在棋局之外。
+- 選單、暫停、勝利、錯誤及自測報告也用同一緩衝區。暫停和勝利先補上頁尾再呼叫 `PresentFrame`。自測先記錄各組名稱和結果，縮放時重新排版。等待提示與最後兩組結果共用第 5 行，按鍵由 `ReadKeyEvent` 讀取，避免在視窗底部換行捲動。
+
+### 記憶體與 Win32 介面
+
+`src/config.inc` 以棋盤原點、棋盤寬高、側欄間距與寬度、頁尾高度算出版面。完整版為 110 × 43（棋格 6 × 3），精簡版為 74 × 25（棋格 2 × 1）。兩者共用 `.data?` 的 `backBuffer`，列距固定為 110 格，沒有每幀配置或大型堆疊陣列。
+
+```text
+BUFFER_SIZE = BUFFER_WIDTH × BUFFER_HEIGHT = 4,730 格
+位元組偏移 = (y × BUFFER_WIDTH + x) × SIZEOF CHAR_INFO
+每格 4 bytes = ASCII 1 byte + 零 1 byte + 顏色屬性 WORD
+總計 18,920 bytes，末格起點為 18,916
+```
+
+`BufferAddress` 用無號比較拒絕負座標及越界起點。`PrintAt` 到列尾即停止，回傳下一欄，讓玩家名、目標和庫存能接續排列。`PutNumberAt` 最多轉換 10 位無號十進位數。`PaintBlock` 先排除非正長寬，再以剩餘欄列裁切，避免座標與長度相加溢位。`ClearBackBuffer` 以 `rep stosd` 寫入空白字元和預設色，包含精簡版沒用到的區域。
+
+課程 `Irvine32.inc` 引入的 `SmallWin.inc` 已提供控制代碼、座標、矩形、主控台資訊和游標 API。`buffer.inc` 僅在缺少宣告時補上 [CHAR_INFO](https://learn.microsoft.com/en-us/windows/console/char-info-str) 和 [WriteConsoleOutputA](https://learn.microsoft.com/en-us/windows/console/writeconsoleoutput)。字元聯集占 2 bytes，屬性值的位元 0–3 是前景、4–7 是背景。x86 stdcall 的 5 個參數共 20 bytes。
+
+| 參數 | 傳遞方式與用途 |
+|---|---|
+| `hConsoleOutput` | `GetStdHandle(STD_OUTPUT_HANDLE)` 取得的控制代碼，啟動時保存 |
+| `lpBuffer` | 傳入 `backBuffer` 第一格的位址 |
+| `dwBufferSize` | `COORD` 傳值 (110,43)，即使輸出小版面也維持原列距 |
+| `dwBufferCoord` | `COORD` 傳值 (0,0)，從來源左上角讀取 |
+| `lpWriteRegion` | `SMALL_RECT` 傳址。以 `srWindow.Left/Top` 為原點，右、下界含端點，裁切至視窗。每次呼叫重建並核對 API 回填的實際矩形 |
+
+### 視窗、輸入與失敗處理
+
+- `InitializeRenderer` 保存輸入、輸出控制代碼。若能讀取原輸入模式，嘗試開啟 [ENABLE_WINDOW_INPUT](https://learn.microsoft.com/en-us/windows/console/setconsolemode)。只在成功讀到原生游標設定且原本可見時嘗試隱藏，遊戲游標照常繪製。所有正常退出路徑共用 `ShutdownRenderer`，只還原成功改動的設定。
+- 收到尺寸事件或按鍵時以 `GetConsoleScreenBufferInfo` 取得實際可視範圍。若主控台沒有送尺寸事件，下一鍵仍會檢查。`RefreshLayout` 只在範圍改變或需重試時呼叫 `ChooseLayout`。視窗縮到不足 74 × 25 時只顯示提示，觸發縮小的第一鍵不生效。提示期間 `Esc` 回主選單，放大後由事件或下一鍵恢復。
+- 若查詢、提交失敗或矩形在輸出時遭裁切，`frameValid` 為 0。下一次事件先重畫，避免看不到棋盤時提交動作。輸入讀取失敗則正常收尾。視窗與輸出 API 之間仍可能發生縮放，實際顯示時機由主控台決定。
+
+### 成本比較
+
+以下是雙人空盤開局，P2 游標上移一格的**呼叫數**。以組譯後的 x86 程式和模擬主控台統計，排除鍵盤輸入與一次性初始化。舊版計入直接呼叫的 Irvine32 程序及 Win32 API，沒有展開 Irvine32 內部的 API。這些數字不能推算 Windows 耗時、FPS 或改善百分比。
+
+| 呼叫 | 原完整版 | 原精簡版 | 新版（兩者） |
+|---|---:|---:|---:|
+| `Clrscr` | 1 | 1 | 0 |
+| `Gotoxy` | 347 | 184 | 0 |
+| `GetTextColor`、`SetTextColor` | 180 | 179 | 0 |
+| `WriteString`、`WriteDec`、`WriteChar` | 350 | 187 | 0 |
+| `GetStdHandle`、`GetConsoleScreenBufferInfo` | 4 | 4 | 1 |
+| `WriteConsoleOutputA` | 0 | 0 | 1 |
+| 合計 | 882 | 555 | 2 |
+
+穩定視窗中，無效按鍵或撞邊只查詢視窗，畫面輸出為 0 次。大於緩衝區的視窗在初次顯示、範圍改變或輸出重試時，先提交遊戲區，再重用空白緩衝區分塊清掉右側及下方外圍，避免偏移後露出舊內容。一般游標移動只提交遊戲區一次。
+
+每幀仍會在記憶體重建棋盤。以 W、H 表示緩衝區寬高，清除與組合畫面需 O(W × H) 時間及 O(W × H) 靜態空間，候選牆的規則檢查另計。以固定記憶體換取較少的主控台呼叫，省去前一幀、副本比較與局部更新邏輯。
 
 ## 5. 操作（Phase 5–6）
 
@@ -222,6 +291,7 @@ flowchart TD
 | 5 | 鍵盤、預覽、提示與錯誤回饋 | Windows 已實玩移動、放牆、錯誤訊息；介面驗收表其餘項目待驗 |
 | 6 | 選單、暫停、重開、結束畫面 | Windows 已實玩選單、暫停、離開；重開與結束畫面待驗 |
 | 4P | 本機四人與模式切換 | Windows 自測通過、可開局；四人實玩待驗 |
+| 畫面 | 記憶體組合與矩形提交 | 本次變更待 Windows 課程環境驗收 |
 
 ## 7. 連線版預留接口
 
