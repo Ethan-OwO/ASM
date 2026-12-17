@@ -46,7 +46,7 @@ GetNextAction ENDP
 ; out: EAX = MODE_QUIT to exit the application, or nonzero to return to main menu
 ; clobbers: eax, ecx, edx, flags
 RunMatch PROC, mode:DWORD
-    LOCAL action:GameAction, lastError:DWORD, seatCount:DWORD, mover:DWORD
+    LOCAL action:GameAction, lastError:DWORD, seatCount:DWORD, mover:DWORD, moverCell:DWORD
     ; illegal local actions leave the game unchanged; the same player is simply asked again
 
     mov ecx, MAX_PLAYERS
@@ -77,6 +77,7 @@ setRemote:
 startNewGame:
     mov lastError, RESULT_OK
     invoke InitializeGame, ADDR gameData, seatCount
+    call ClearLastAction
 
 matchLoop:
     ; Keep a rejected wall's anchor and orientation for the next frame.
@@ -95,10 +96,16 @@ askAction:
     je networkEnded
     mov eax, gameData.currentPlayer
     mov mover, eax
+    ; where the mover stands now, for the last-move mark
+    imul eax, eax, SIZEOF PlayerState
+    lea edx, gameData.players
+    mov eax, [edx + eax].PlayerState.cellId
+    mov moverCell, eax
     invoke ApplyAction, ADDR gameData, ADDR action
     mov lastError, eax
     cmp eax, RESULT_OK
     jne actionRejected
+    invoke NoteLastAction, ADDR action, moverCell
     ; send your own action only once it is committed, so every copy applies the same list
     cmp netSeat, NO_PLAYER
     je checkWinner
@@ -131,6 +138,7 @@ checkWinner:
     je exitApp
 backToMenu:
     call NetLeave
+    invoke SetWindowTitle, ADDR appTitle    ; online games show the room in the title
     mov eax, 1
     ret
 networkEnded:

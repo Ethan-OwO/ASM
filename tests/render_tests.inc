@@ -95,12 +95,12 @@ bufferFailed:
     ret
 TestBuffer ENDP
 
-; TestRenderer - check both layouts, selection layers and read-only game access
+; TestRenderer - check both layouts, selection layers, turn and last-action marks, read-only access
 ; in:  none
 ; out: EAX = 1 pass, 0 fail
 ; clobbers: eax, ecx, edx, flags
 TestRenderer PROC USES ebx esi edi
-    LOCAL fixture:GameState, snapshot:GameState, sel:SelectionState
+    LOCAL fixture:GameState, snapshot:GameState, sel:SelectionState, action:GameAction
 
     lea ebx, fixture
     invoke InitializeGame, ebx, PLAYERS_4P
@@ -125,6 +125,47 @@ TestRenderer PROC USES ebx esi edi
     mov esi, eax
     cmp DWORD PTR [esi], (COLOR_TITLE SHL 16) + '>'
     jne renderFailed
+    ; the player on turn sits in a chip: black on the player's colour
+    invoke GridToScreen, P2_START_ROW, P2_START_COL
+    add eax, TILE_W / 2 - PAWN_CHIP_W / 2
+    add edx, TILE_H / 2
+    invoke BufferAddress, eax, edx
+    cmp DWORD PTR [eax], ((COLOR_P2 SHL 4) SHL 16) + ' '
+    jne renderFailed
+    ; stock rows: P2 is marked; P1's bar (after marker, name, goal) shows WALLS_4P walls
+    invoke BufferAddress, panelX, ORIGIN_Y + 3 + PLAYER_TWO
+    cmp DWORD PTR [eax], (COLOR_TITLE SHL 16) + '>'
+    jne renderFailed
+    mov eax, panelX
+    add eax, 2 + 10 + 6
+    invoke BufferAddress, eax, ORIGIN_Y + 3 + PLAYER_ONE
+    cmp DWORD PTR [eax], (COLOR_P1 SHL 16) + '|'
+    jne renderFailed
+    cmp DWORD PTR [eax + (WALLS_4P - 1) * SIZEOF CHAR_INFO], (COLOR_P1 SHL 16) + '|'
+    jne renderFailed
+    cmp DWORD PTR [eax + WALLS_4P * SIZEOF CHAR_INFO], BLANK_CELL
+    jne renderFailed
+
+    ; last wall in reverse video, then the cell a pawn left, keeping the tile colour
+    mov action.actKind, ACTION_WALL
+    mov action.actRow, 0
+    mov action.actCol, 0
+    invoke NoteLastAction, ADDR action, NO_CELL
+    invoke DrawBoardSelection, ebx, NULL, RESULT_OK
+    invoke BufferAddress, ORIGIN_X, ORIGIN_Y + TILE_H
+    cmp DWORD PTR [eax], ((COLOR_P2 SHL 4) SHL 16) + '='
+    jne renderFailed
+    mov action.actKind, ACTION_MOVE
+    invoke NoteLastAction, ADDR action, CENTER_ROW * BOARD_COLS + CENTER_COL
+    invoke DrawBoardSelection, ebx, NULL, RESULT_OK
+    invoke BufferAddress, ORIGIN_X, ORIGIN_Y + TILE_H
+    cmp DWORD PTR [eax], (COLOR_P2 SHL 16) + '='
+    jne renderFailed
+    invoke TagPosition, CENTER_ROW, CENTER_COL
+    invoke BufferAddress, eax, edx
+    cmp DWORD PTR [eax], (COLOR_TILE SHL 16) + '('
+    jne renderFailed
+    call ClearLastAction
 
     invoke ChooseLayout, COMPACT_WIDTH, COMPACT_HEIGHT
     invoke UpdateSelection, ADDR sel, CMD_UP
