@@ -101,12 +101,6 @@ TestBuffer ENDP
 ; clobbers: eax, ecx, edx, flags
 TestRenderer PROC USES ebx esi edi
     LOCAL fixture:GameState, snapshot:GameState, sel:SelectionState, action:GameAction
-    LOCAL savedHalfBlocks:DWORD
-
-    ; the pawn checks below use the half-block shape whichever terminal runs the tests
-    mov eax, halfBlocksOk
-    mov savedHalfBlocks, eax
-    mov halfBlocksOk, 1
 
     lea ebx, fixture
     invoke InitializeGame, ebx, PLAYERS_4P
@@ -131,15 +125,10 @@ TestRenderer PROC USES ebx esi edi
     mov esi, eax
     cmp DWORD PTR [esi], (COLOR_CURSOR SHL 16) + ' '
     jne renderFailed
-    ; the pawn is a rounded square: half blocks over the start edge colour on its top
-    ; row (the corners keep the cell colour), solid on the middle row
+    ; the pawn fills its whole cell, start edge included
     invoke GridToScreen, P2_START_ROW, P2_START_COL
     invoke BufferAddress, eax, edx
-    cmp DWORD PTR [eax + ((TILE_W - PAWN_W) / 2) * SIZEOF CHAR_INFO], (COLOR_BOTTOM SHL 16) + ' '
-    jne renderFailed
-    cmp DWORD PTR [eax + ((TILE_W - PAWN_W) / 2 + 1) * SIZEOF CHAR_INFO], (((COLOR_BOTTOM AND 0F0h) + COLOR_P2) SHL 16) + GLYPH_LOWER_HALF
-    jne renderFailed
-    cmp DWORD PTR [eax + (BUFFER_WIDTH + (TILE_W - PAWN_W) / 2) * SIZEOF CHAR_INFO], ((COLOR_P2 SHL 4) SHL 16) + ' '
+    cmp DWORD PTR [eax], ((COLOR_P2 SHL 4) SHL 16) + ' '
     jne renderFailed
     ; stock rows: P2 is marked; P1's bar (after marker, name, goal) shows WALLS_4P walls
     invoke BufferAddress, panelX, ORIGIN_Y + 3 + PLAYER_TWO
@@ -148,44 +137,42 @@ TestRenderer PROC USES ebx esi edi
     mov eax, panelX
     add eax, 2 + 10 + 6
     invoke BufferAddress, eax, ORIGIN_Y + 3 + PLAYER_ONE
-    cmp DWORD PTR [eax], (COLOR_P1 SHL 16) + '|'
+    ; blocks in turn bright and dark: WALLS_4P is odd, so the last one is bright
+    cmp DWORD PTR [eax], ((COLOR_P1 SHL 4) SHL 16) + ' '
     jne renderFailed
-    cmp DWORD PTR [eax + (WALLS_4P - 1) * SIZEOF CHAR_INFO], (COLOR_P1 SHL 16) + '|'
+    cmp DWORD PTR [eax + SIZEOF CHAR_INFO], (((COLOR_P1 AND 7) SHL 4) SHL 16) + ' '
+    jne renderFailed
+    cmp DWORD PTR [eax + (WALLS_4P - 1) * SIZEOF CHAR_INFO], ((COLOR_P1 SHL 4) SHL 16) + ' '
     jne renderFailed
     cmp DWORD PTR [eax + WALLS_4P * SIZEOF CHAR_INFO], BLANK_CELL
     jne renderFailed
 
-    ; walls are solid coloured spaces and the last one is striped, then the cell a pawn
-    ; left gets a black mark; grooves and crossings
+    ; walls are solid coloured spaces and the last one has white stripes, then the cell a
+    ; pawn left gets a black mark; a groove crossing is a tile-coloured block
     mov action.actKind, ACTION_WALL
     mov action.actRow, 0
     mov action.actCol, 0
     invoke NoteLastAction, ADDR action, NO_CELL
     invoke DrawBoardSelection, ebx, NULL, RESULT_OK
     invoke BufferAddress, ORIGIN_X, ORIGIN_Y + TILE_H
-    cmp DWORD PTR [eax], ((COLOR_WALL + COLOR_P2) SHL 16) + '='
+    cmp DWORD PTR [eax], ((COLOR_P2 SHL 4) SHL 16) + ' '
+    jne renderFailed
+    cmp DWORD PTR [eax + SIZEOF CHAR_INFO], (COLOR_STRIPE SHL 16) + ' '
     jne renderFailed
     mov action.actKind, ACTION_MOVE
     invoke NoteLastAction, ADDR action, CENTER_ROW * BOARD_COLS + CENTER_COL
     invoke DrawBoardSelection, ebx, NULL, RESULT_OK
     invoke BufferAddress, ORIGIN_X, ORIGIN_Y + TILE_H
-    cmp DWORD PTR [eax], (COLOR_WALL SHL 16) + ' '
+    cmp DWORD PTR [eax], ((COLOR_P2 SHL 4) SHL 16) + ' '
     jne renderFailed
-    ; a groove beside a cell has the groove colour; the crossing below it gets the mark
     invoke GridToScreen, 1, 1
     add eax, TILE_W
+    add edx, TILE_H
     invoke BufferAddress, eax, edx
-    mov ecx, grooveInk
-    shl ecx, 16
-    or ecx, ' '
-    cmp [eax], ecx
-    jne renderFailed
-IF CROSSING_MARKS
     mov ecx, tileInk
     shl ecx, 16
     or ecx, ' '
-ENDIF
-    cmp [eax + TILE_H * BUFFER_WIDTH * SIZEOF CHAR_INFO], ecx
+    cmp [eax], ecx
     jne renderFailed
     invoke MarkPosition, CENTER_ROW, CENTER_COL
     invoke BufferAddress, eax, edx
@@ -217,10 +204,10 @@ ENDIF
     mov sel.selCol, 0
     invoke DrawBoardSelection, ebx, ADDR sel, ERR_WALL_OCCUPIED
     invoke BufferAddress, ORIGIN_X, ORIGIN_Y + SMALL_TILE_H
-    cmp DWORD PTR [eax], (COLOR_WALL SHL 16) + ' '
+    cmp DWORD PTR [eax], ((COLOR_P2 SHL 4) SHL 16) + ' '
     jne renderFailed
     invoke BufferAddress, ORIGIN_X - 3, ORIGIN_Y + SMALL_TILE_H
-    cmp DWORD PTR [eax], (COLOR_INVALID SHL 16) + '!'
+    cmp DWORD PTR [eax], ((COLOR_INVALID SHL 4) SHL 16) + ' '
     jne renderFailed
     invoke BufferAddress, ORIGIN_X, footerY
     mov esi, eax
@@ -241,13 +228,9 @@ ENDIF
     cld
     repe cmpsb
     jne renderFailed
-    mov eax, savedHalfBlocks
-    mov halfBlocksOk, eax
     mov eax, 1
     ret
 renderFailed:
-    mov eax, savedHalfBlocks
-    mov halfBlocksOk, eax
     xor eax, eax
     ret
 TestRenderer ENDP

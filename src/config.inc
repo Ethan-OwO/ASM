@@ -275,14 +275,11 @@ IF (SMALL_BOARD_H LT PANEL_H) OR (COMPACT_WIDTH LT ORIGIN_X + FOOTER_W)
     .ERR <Compact layout must fit the panel and footer>
 ENDIF
 
+SMALL_HINT_X        EQU 12      ; small layout: "maximise" hint on the title row
 MARK_W              EQU 2       ; full layout: hint, cursor and trail blocks are this wide
-PAWN_W              EQU 4       ; full layout: a pawn is a PAWN_W x 2-row square, centred
-GLYPH_LOWER_HALF    EQU 2584h   ; U+2584 lower half block: foreground fills the lower half
-GLYPH_UPPER_HALF    EQU 2580h   ; U+2580 upper half block
-IF TILE_H NE 3
-    .ERR <DrawPlayers draws a pawn as half row, full row, half row>
-ENDIF
 ENABLE_VT_OUTPUT    EQU 0004h   ; ENABLE_VIRTUAL_TERMINAL_PROCESSING (output mode)
+VT_TEXT_MAX         EQU 32768   ; VT frames (pseudo console): text sent per write
+VT_CELL_MAX         EQU 64      ; most VT text one cell can need (two RGB colours and a glyph)
 CONSOLE_TITLE_MAX   EQU 1024    ; saved window title, restored on exit
 SPIN_STEP_MS        EQU 250     ; online wait: the spinner advances this often
 INTRO_MS            EQU 3000    ; online: how long the seat screen stays before the match
@@ -315,37 +312,29 @@ COLOR_P1            EQU lightRed
 COLOR_P2            EQU lightBlue
 COLOR_P3            EQU yellow
 COLOR_P4            EQU lightMagenta
-; The board colours come from palette entries this game redefines at startup (and puts
-; back on exit): a dark grey for the tiles and muted shades for the start edges. Bright
-; grey tiles on black grooves made the eye see flickering dots at the crossings (Hermann
-; grid illusion); the dimmer tile lowers the contrast that causes it. The tile entry
-; (green) is unused elsewhere, so tiles fall back to plain grey when the palette is fixed.
-; The grooves get a grey only a little darker than the tiles (cyan entry, freed from the
-; menu); with the palette fixed they stay black.
+; The board background is two greys that the 16 standard colours lack: tiles 444444 on
+; grooves 2E2E2E, with tile-grey squares at the groove crossings. Grey tiles on black
+; grooves made the eye see flickering dots at the crossings (Hermann grid illusion); low
+; contrast grooves and filled crossings leave nothing for it to fill in. The two greys
+; replace palette entries unused elsewhere (green, cyan) at startup and are put back on
+; exit; with the palette fixed, tiles are plain grey on black grooves. Windows Terminal
+; ignores the palette; there these two colours are sent as 24-bit VT colours.
 TILE_SLOT           EQU green
 GROOVE_SLOT         EQU cyan
 COLOR_TILE          EQU black + (TILE_SLOT * 16)
 COLOR_TILE_PLAIN    EQU black + (gray * 16)
 COLOR_GROOVE        EQU black + (GROOVE_SLOT * 16)
 COLOR_GROOVE_PLAIN  EQU black
-PALETTE_SLOTS       EQU 6
+PALETTE_SLOTS       EQU 2
 RGB_TILE            EQU 00444444h  ; COLORREF 00BBGGRRh
 RGB_GROOVE          EQU 002E2E2Eh
-RGB_EDGE_P1         EQU 00282864h  ; muted red    64 28 28
-RGB_EDGE_P2         EQU 006E3426h  ; muted blue   26 34 6E
-RGB_EDGE_P3         EQU 0020505Eh  ; muted yellow 5E 50 20
-RGB_EDGE_P4         EQU 00602A54h  ; muted purple 54 2A 60
-; Start edges fill whole cells in the muted shade; a pawn is a bright block inside its cell.
+; Start edges fill whole cells in the dark shade of the player's colour; a pawn fills
+; its cell in the bright shade. Everything on the board is coloured blank cells.
 COLOR_TOP           EQU white + (red * 16)
 COLOR_BOTTOM        EQU white + (blue * 16)
 COLOR_LEFT          EQU white + (brown * 16)
 COLOR_RIGHT         EQU white + (magenta * 16)
-; Walls are light grey, never a pawn colour, so a pawn next to a wall stays a separate
-; shape; the newest wall is striped in its owner's colour.
-COLOR_WALL          EQU black + (lightGray * 16)
-; 1: a tile-coloured block in every groove crossing. A real mark there stops the eye from
-; filling the crossing with a phantom dot (the old anchor dots did this by accident).
-CROSSING_MARKS      EQU 1
+COLOR_STRIPE        EQU black + (white * 16)        ; every other cell of the newest wall
 COLOR_VALID         EQU lightGreen
 COLOR_HINT          EQU black + (COLOR_VALID * 16)  ; green block in a cell you can move to
 COLOR_CURSOR        EQU black + (white * 16)        ; white block in the selected cell
@@ -362,6 +351,7 @@ InitializeRenderer PROTO
 SetWindowTitle     PROTO, pText:PTR BYTE
 SetBoardPalette    PROTO, restoring:DWORD
 SendTerminalSequence PROTO, pSeq:PTR BYTE, seqLength:DWORD
+IsPseudoConsole    PROTO
 ShutdownRenderer   PROTO
 RefreshLayout      PROTO
 PrepareTurn        PROTO, pGame:PTR GameState

@@ -4,14 +4,6 @@
 
 ![主選單](docs/images/menu.png)
 
-![雙人對局](docs/images/gameplay-2p.png)
-
-<details><summary>四人對局</summary>
-
-![四人對局](docs/images/gameplay-4p.png)
-
-</details>
-
 ## 特色
 
 - **9 × 9 棋盤、2 或 4 人**：每回合移動一步或放一道牆，先走到對面目標邊的人獲勝。
@@ -23,7 +15,7 @@
 ## 需求
 
 - Windows（主控台視窗至少 74 × 25，完整版面 110 × 43）
-- 建議用 Windows Terminal：棋子畫成圓角方塊（傳統主控台在中文字碼頁下畫不出這些字元，會改用方塊）。遊戲會暫時改調色盤的幾個顏色，離開時還原
+- Windows Terminal 預設視窗只放得下精簡版，最大化或按 F11 就會換成完整版面。傳統主控台會暫時改調色盤的幾個顏色，離開時還原
 - MASM 6.11（`ML`、`LINK`）與 [Irvine32](http://asmirvine.com/) 函式庫，`Irvine32.inc` 與 `irvine32.lib` 需在搜尋路徑上
 - 連線對戰另需一台跑 relay 的主機：Python 3.8 以上，只用標準函式庫
 

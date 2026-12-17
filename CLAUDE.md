@@ -21,7 +21,7 @@ src/core/player.inc   玩家位置、庫存、佔位查詢
 src/rules/path.inc    BFS
 src/rules/rules.inc   移動、跳躍、放牆驗證
 src/game/game.inc     初始化、ApplyAction（提交、換手、判勝）
-src/ui/buffer.inc     主控台設定、back buffer、PresentFrame（一次 WriteConsoleOutputW）
+src/ui/buffer.inc     主控台設定、back buffer、PresentFrame（一次 WriteConsoleOutputA；Windows Terminal 改送 VT 文字）
 src/ui/input.inc      按鍵 → GameAction（含暫停觸發）
 src/ui/render.inc     畫面、可走提示、放牆預覽、錯誤訊息
 src/net/net.inc       Winsock 連線、4 byte 訊息收送、GameAction 編解碼
