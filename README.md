@@ -1,116 +1,113 @@
 # CROSSGRID
 
-用 32 位元 x86 組合語言寫的 Quoridor 類棋盤遊戲，在 Windows 主控台執行。
+用 32 位元 x86 組合語言（MASM）寫成的 Quoridor 類棋盤遊戲，在 Windows 主控台執行。支援本機雙人、本機四人，以及透過 relay 伺服器的連線對戰。
 
-- 本機雙人或四人共用 9 × 9 棋盤，每回合**移動一次**或**放一道牆**，先抵達自己目標邊任一格的人獲勝。
-- 放牆時用 BFS 確認每位玩家仍有路可走。
+## 特色
 
-技術：MASM 6.11（ML + LINK）、[Irvine32](http://asmirvine.com/) 函式庫。
+- **9 × 9 棋盤、2 或 4 人**：每回合移動一步或放一道牆，先走到對面目標邊的人獲勝。
+- **完整規則**：直跳、側跳、多人擁擠時的跳躍限制；放牆時檢查重疊、交叉，並用 BFS 確認每位玩家都還有路可走。
+- **鍵盤操作與即時提示**：可走格高亮、放牆預覽（合法綠色、非法紅色）、非法動作的錯誤訊息。
+- **連線對戰**：各玩家都主動連到同一個 relay，輸入相同房號即可配對，NAT 後面也能玩。採 lockstep，只傳動作，規則全部由客戶端的組合語言執行。
+- **內建自測**：啟動時執行 17 組規則、BFS 與編解碼測試。
 
-## 快速開始
+## 需求
 
-需要課程環境：Windows、MASM 6.11、Irvine32（`Irvine32.inc`、`irvine32.lib` 在 ML / LINK 搜尋路徑上）。
+- Windows（主控台視窗至少 74 × 25，完整版面 110 × 43）
+- MASM 6.11（`ML`、`LINK`）與 [Irvine32](http://asmirvine.com/) 函式庫，`Irvine32.inc` 與 `irvine32.lib` 需在搜尋路徑上
+- 連線對戰另需一台跑 relay 的主機：Python 3.8 以上，只用標準函式庫
+
+## 建置與執行
 
 ```bat
-git clone https://github.com/Ethan-OwO/ASM.git
-cd ASM
+git clone https://github.com/Ethan-OwO/CROSSGRID.git
+cd CROSSGRID
 make.bat
 main.exe
 ```
 
-- `make.bat` 必須在 repo **根目錄**執行，因為 `main.asm` 以根目錄為基準 `INCLUDE src\...`。
-- 主控台視窗至少 74 × 25，完整版面需要 110 × 43。
-- 預設先跑自測，按任意鍵進主選單。`1` 本機雙人、`2` 本機四人、`3` 連線、`Q` 離開。
+`make.bat` 要在 repo 根目錄執行，因為 `main.asm` 以根目錄為基準 `INCLUDE src\...`。
 
-## 連線對戰
+啟動後會先印出自測結果，按任意鍵進入主選單：
 
-兩台（或四台）電腦都連到同一個 relay 伺服器，輸入相同房號就會配對。
-
-1. 伺服器：`python3 server/relay.py`（預設聽 `0.0.0.0:7777`）。本機測試可直接在自己電腦跑。
-2. 每位玩家在主選單按 `3`，選人數 `2` 或 `4`，輸入伺服器位址（`IP` 或 `IP:port`，直接 Enter 用 `config.inc` 的 `NET_DEFAULT_HOST`），再輸入房號（1–8 個英數字）。
-3. 人數到齊自動開局。先加入的是 P1，第二位是 P2（先手），依此類推。側欄標 `YOU` 的是自己。
-4. 對手回合時畫面顯示等待訊息，`Esc` 可開暫停選單（`M` 離開對局、`Q` 結束程式）。任何一人離開或斷線，其他人會看到提示並回主選單。
-
-連線版沒有「再來一局」與斷線重連；要再玩就重新加入房間。
+| 按鍵 | 功能 |
+|---|---|
+| `1` | 本機雙人 |
+| `2` | 本機四人 |
+| `3` | 連線對戰 |
+| `Q` | 離開 |
 
 ## 遊戲規則
 
 | 項目 | 內容 |
 |---|---|
 | 棋盤 | 9 × 9，座標 (row, col)，左上為 (0,0) |
-| 兩種模式 | P1 紅 (0,4) 往下到 row 8，P2 藍 (8,4) 往上到 row 0 |
-| 四人局另有 | P3 黃 (4,0) 往右到 col 8，P4 紫 (4,8) 往左到 col 0 |
-| 順序 | P2 先手。雙人交替，四人依順時針 P2 → P3 → P1 → P4 循環 |
-| 牆 | 雙人每人 10 道，四人每人 5 道。每道長 2 格，水平垂直共用庫存，放下後不可移動 |
-| 跳躍 | 相鄰且中間無牆時可直跳過一人。若對手後方是牆、邊界或另一人，改查兩側可通行的空格 |
+| 玩家 | P1 紅 (0,4) 往下到 row 8；P2 藍 (8,4) 往上到 row 0 |
+| 四人局 | 另加 P3 黃 (4,0) 往右到 col 8；P4 紫 (4,8) 往左到 col 0 |
+| 順序 | P2 先手。雙人交替，四人順時針 P2 → P3 → P1 → P4 |
+| 牆 | 雙人每人 10 道，四人每人 5 道。每道長 2 格，水平與垂直共用庫存，放下後不能移動 |
+| 跳躍 | 相鄰且中間沒有牆時可直跳過對手；對手後方是牆、邊界或另一枚棋子時，改走對手兩側的空格 |
+| 放牆限制 | 不可重疊或交叉，也不可讓任何玩家完全無路可走 |
 
-完整規則（跳躍細節、放牆的重疊 / 交叉判定）見 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 第 1 節。
+完整規則見 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 第 1 節。
 
 ## 操作
 
 | 模式 | 按鍵 |
 |---|---|
-| 移動 | WASD / 方向鍵選格、Enter 確認、F 進入放牆、Esc 暫停 |
-| 放牆 | WASD / 方向鍵移動錨點、R 旋轉、Enter 確認、Esc 取消 |
-| 暫停 / 結束 | N 同模式新局、M 回主選單重選模式、Q 離開（暫停時另支援 Esc 繼續） |
+| 移動 | `WASD` / 方向鍵選格、`Enter` 確認、`F` 進入放牆、`Esc` 暫停 |
+| 放牆 | `WASD` / 方向鍵移動位置、`R` 旋轉、`Enter` 確認、`Esc` 取消 |
+| 暫停 / 結束 | `N` 同模式新局、`M` 回主選單、`Q` 離開；暫停時 `Esc` 繼續 |
+
+## 連線對戰
+
+### 啟動 relay
+
+```bash
+python3 server/relay.py              # 預設聽 0.0.0.0:7777
+python3 server/relay.py --port 9000  # 改用其他 port
+```
+
+本機測試可以直接在自己的電腦跑，伺服器位址填 `127.0.0.1`。要讓不同網路的玩家連線，請放在有公開 IP 的主機上並開放 TCP port。`server/crossgrid-relay.service` 是 systemd 設定範例，部署步驟見 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 第 7 節。
+
+### 加入對局
+
+1. 主選單按 `3`，選人數 `2` 或 `4`。
+2. 輸入伺服器位址（`IP`、`網域` 或 `IP:port`）。直接按 `Enter` 使用 `src/config.inc` 的 `NET_DEFAULT_HOST`。
+3. 輸入房號（1–8 個英數字）。所有人輸入相同房號，人數到齊後自動開局。
+4. 先加入的是 P1，第二位是 P2（先手），依此類推。側欄標 `YOU` 的是自己。
+5. 對手回合時可按 `Esc` 開暫停選單（`M` 離開對局、`Q` 結束程式）。任何一人離開或斷線，其他人會看到提示並回到主選單。
+
+連線版不支援斷線重連與「再來一局」，要再玩一次請重新加入房間。
 
 ## 專案結構
 
 ```text
-main.asm              程式入口、gameData，依相依順序 INCLUDE 所有模組
-make.bat              建置腳本（課程原版）
+main.asm              程式入口，依相依順序 INCLUDE 所有模組
+make.bat              建置腳本
 src/config.inc        常數、結構、PROTO
 src/core/             棋盤查詢（board.inc）、玩家狀態（player.inc）
 src/rules/            BFS 路徑檢查（path.inc）、移動與放牆驗證（rules.inc）
-src/game/game.inc     初始化、ApplyAction（驗證 → 提交 → 判勝 / 換手）
-src/net/net.inc       Winsock 連線與 4 byte 訊息編解碼
-src/ui/               鍵盤輸入、畫面繪製、選單（主選單／暫停／結束）
-src/app/online.inc    連線大廳與遠端動作來源
-src/app/match.inc     一局的主迴圈與動作來源分派
-server/               relay.py（連線伺服器）、測試、systemd 設定
-tests/board_tests.inc 自測
+src/game/game.inc     初始化、套用動作、判勝與換手
+src/net/net.inc       Winsock 連線與訊息編解碼
+src/ui/               鍵盤輸入、畫面繪製、選單
+src/app/              一局的主迴圈（match.inc）、連線大廳（online.inc）
+server/               relay 伺服器、單元測試、systemd 設定範例
+tests/                啟動自測
 docs/                 架構規格與測試案例
 ```
 
-模組只能由上往下呼叫，且只有 `game.inc` 會修改正式棋局。相依圖與各程序介面見 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
-
-## 開發進度
-
-| 階段 | 內容 | 狀態 |
-|---|---|---|
-| 2 | 資料結構、棋盤查詢、自測 | 已寫 |
-| 3 | 移動、跳躍、換手、判勝 | 已寫 |
-| 4 | 放牆幾何、BFS、提交 | 幾何、BFS 與提交已寫 |
-| 5 | 鍵盤操作、預覽、提示與錯誤回饋 | 已寫 |
-| 6 | 選單、暫停、重開、結束畫面 | 已寫 |
-| 4P | 本機四人對戰與模式切換 | 已寫 |
-| Online | relay 配對、lockstep 連線對戰（2P / 4P） | 已寫 |
-
-最新改動與完整驗收流程請見下方「測試」。
+模組只能由上往下呼叫，只有 `game.inc` 會修改棋局。資料結構、模組相依與連線協定見 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 測試
 
-`src/config.inc` 中 `RUN_BOARD_TESTS EQU 1`（預設）時，`main.exe` 啟動會先印出 17 組自測結果。全部通過時的預期輸出如下。
-
-```text
-  [PASS] Reset  [PASS] Cells  [PASS] Edges  [PASS] Restart  [PASS] Codec
-  [PASS] Goal rows  [PASS] Wall spans  [PASS] Owners  [PASS] 4P wins
-  [PASS] Moves  [PASS] Jumps  [PASS] Walls  [PASS] BFS
-  [PASS] 4P setup  [PASS] Crowd jumps  [PASS] Actions  [PASS] 4P walls
-```
-
-測試結果只認 Windows 實機。規則驗收案例見 [docs/TESTING.md](docs/TESTING.md)，實測結果寫在 PR 說明。
+- **自測**：`src/config.inc` 的 `RUN_BOARD_TESTS EQU 1`（預設）時，`main.exe` 啟動會印出 17 組 `[PASS]` / `[FAIL]`。設為 `0` 則直接進主選單。
+- **Relay**：`python -m unittest discover server`
+- **手動驗收**：規則、介面與連線的驗收案例見 [docs/TESTING.md](docs/TESTING.md)。
 
 ## 參與開發
 
-- 先讀 [CLAUDE.md](CLAUDE.md)：程式慣例（`PROC` + `INVOKE`、暫存器使用、程序標頭格式、檔案編碼 CRLF）。
-- 新增模組時同時更新 `main.asm` 的 INCLUDE 順序與 `docs/ARCHITECTURE.md`。
-- 新增規則時在 `docs/TESTING.md` 補驗收案例。
-- 改動以 PR 合併到 `main`；編譯產物（`.exe`、`.obj`、`.pdb`、`.lst`）不進 repo。
-- 開 PR 前先 rebase 到最新的 `main`（合併前 `main` 又有更新時再做一次）：
+程式慣例（`PROC` + `INVOKE`、暫存器使用、程序標頭、CRLF 編碼）見 [CLAUDE.md](CLAUDE.md)。改動以 PR 合併到 `main`，開 PR 前請先 rebase 到最新的 `main`。
 
-  ```bash
-  git fetch origin
-  git rebase origin/main
-  git push --force-with-lease   # 只推自己的分支，不要對 main 用
-  ```
+## 授權
+
+[MIT](LICENSE)
