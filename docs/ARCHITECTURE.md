@@ -204,13 +204,14 @@ flowchart TD
 
 ### 本機畫面
 
-- `DrawBoardRow` 的上、下邊為紅、藍，四人局才加上左黃、右紫。四角優先採用上、下邊色。
-- `DrawPlayers` 和 `DrawStatus` 依 `playerCount` 繪製。側欄每人一行，方向取自 `goalSideTable`。`DrawWalls` 依 `wallOwner` 取色。側欄與結算共用 `DrawPlayerBanner`。
+- `DrawBoardRow` 的上、下邊為紅、藍，四人局才加上左黃、右紫。四角優先採用上、下邊色。格子之間的溝槽留白（不畫錨點），列號、欄號用灰色。
+- `DrawPlayers` 和 `DrawStatus` 依 `playerCount` 繪製。側欄每人一行，方向取自 `goalSideTable`。`DrawWalls` 依 `wallOwner` 取色，把牆畫成玩家色背景的空白實心條（和主選單標題一樣，不用方塊字元，避免代碼頁 950 下寬度跑掉）。側欄與結算共用 `DrawPlayerBanner`。
 - 可走提示只在移動模式由 `DrawSelection` 畫出，放牆模式不顯示。
 - 小版面以變色保留游標下的棋子或 `[]`。非法預覽以紅色標示，已放的牆優先顯示，左側與上方另標出錨點和方向。
 - 輪到的玩家（有勝者時改為勝者，見 `FocusSeat`）在側欄該行前加 `>`，名字反白；棋盤上的棋子在大版面畫成 4 格寬的亮色底塊，小版面只把代號反白。反白是把前景色左移 4 位元當背景色（屬性的 bit 4–7），文字變黑。
+- 側欄下半是 `DrawLegend`（圖例，範例用棋盤上相同的顏色畫）和 `DrawControls`（按鍵用主選單的灰底鍵帽），兩者以 `PanelPair` 對齊成兩欄。
 - 側欄庫存畫成長條：剩幾道就幾個玩家色的 `|`，用掉的畫灰色 `.`，總數依人數取 `WALLS_2P` 或 `WALLS_4P`。
-- 上一步：`RunMatch` 在 `ApplyAction` 成功後呼叫 `NoteLastAction`，記下移動前的格號或新牆的錨點。這是畫面狀態，放在 Renderer，不進 `GameState`，連線時也不傳。移動畫成原格子中央的 `()`，只換字元、保留格子原本的顏色（`PrintGlyphsAt`）；新牆以反白顯示。新局由 `ClearLastAction` 清掉。
+- 上一步：`RunMatch` 在 `ApplyAction` 成功後呼叫 `NoteLastAction`，記下移動前的格號或新牆的錨點。這是畫面狀態，放在 Renderer，不進 `GameState`，連線時也不傳。移動畫成原格子中央的 `()`，只換字元、保留格子原本的顏色（`PrintGlyphsAt`）；最新的牆在實心條上加黑色 `=` 或 `|` 條紋。新局由 `ClearLastAction` 清掉。
 
 ### 主控台繪製
 
