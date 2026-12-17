@@ -26,7 +26,7 @@
     menuQuit        BYTE "Quit",0
     menuLocal2Desc  BYTE "two players, one keyboard",0
     menuLocal4Desc  BYTE "four players, one keyboard",0
-    menuOnlineDesc  BYTE "2 or 4 players via the relay server",0
+    menuOnlineDesc  BYTE "2 or 4 players over the network",0
     menuQuitDesc    BYTE "close the game",0
     ; one entry per option, in screen order
     menuKeyText     DWORD OFFSET menuKey1, OFFSET menuKey2, OFFSET menuKey3, OFFSET menuKeyQ
