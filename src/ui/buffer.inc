@@ -391,6 +391,15 @@ invalidateFrame:
     ret
 RefreshViewport ENDP
 
+; InvalidateFrame - make the next PresentFrame write the whole frame (and the palette)
+; in:  none
+; out: none
+; clobbers: none
+InvalidateFrame PROC
+    mov frameValid, 0
+    ret
+InvalidateFrame ENDP
+
 ; ClearBackBuffer - erase the in-memory frame including unused margins
 ; in:  none
 ; out: none
@@ -692,6 +701,9 @@ changesHidden:
     jmp frameComplete
 
 fullFrame:
+    ; Send the palette again with every full frame. The first copy, sent at startup,
+    ; can be lost while Windows hands a new console over to Windows Terminal.
+    invoke SendTerminalSequence, ADDR boardColorSeq, BOARD_COLOR_LEN
     invoke WriteFrameBlock, 0, 0, 0, 0, BUFFER_WIDTH, BUFFER_HEIGHT
     test eax, eax
     jz frameFailed
