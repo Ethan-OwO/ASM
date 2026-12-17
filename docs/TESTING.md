@@ -7,18 +7,18 @@
 1. 在課程環境的命令提示字元，進入 repo **根目錄**（`INCLUDE src\...` 以此為基準）。
 2. 執行 `make.bat`，確認 ML 和 LINK 都沒有錯誤、`main.exe` 是剛產生的。
 3. 視窗至少 74 × 25（主版面需 110 × 43），執行 `main.exe`。
-4. `src/config.inc` 的 `RUN_BOARD_TESTS EQU 1` 時，16 組自測全部通過的預期輸出如下。
+4. `src/config.inc` 的 `RUN_BOARD_TESTS EQU 1` 時，17 組自測全部通過的預期輸出如下。
 
 ```text
-  [PASS] Reset  [PASS] Cells  [PASS] Edges  [PASS] Restart
+  [PASS] Reset  [PASS] Cells  [PASS] Edges  [PASS] Restart  [PASS] Codec
   [PASS] Goal rows  [PASS] Wall spans  [PASS] Owners  [PASS] 4P wins
   [PASS] Moves  [PASS] Jumps  [PASS] Walls  [PASS] BFS
   [PASS] 4P setup  [PASS] Crowd jumps  [PASS] Actions  [PASS] 4P walls
 ```
 
-按任意鍵進入主選單。`1` 開本機雙人、`2` 開本機四人、`3` 尚未開放、`Q` 離開。對局時用 `WASD` 或方向鍵選格、`Enter` 確認、`F` 切換放牆、`R` 旋轉方向、`Esc` 取消放牆或開啟暫停選單。
+按任意鍵進入主選單。`1` 開本機雙人、`2` 開本機四人、`3` 連線（見文末）、`Q` 離開。對局時用 `WASD` 或方向鍵選格、`Enter` 確認、`F` 切換放牆、`R` 旋轉方向、`Esc` 取消放牆或開啟暫停選單。
 
-Moves、Jumps、Walls 涵蓋 T05–T08、T10–T12、T16 的移動部分及 T24。BFS 涵蓋 T14、T15、T16 的路徑判斷和 B15、B16 的四人封路。4P setup、Crowd jumps、Actions 涵蓋 T30–T36。4P walls、4P wins、Restart 分別對應 T37–T39。
+Moves、Jumps、Walls 涵蓋 T05–T08、T10–T12、T16 的移動部分及 T24。BFS 涵蓋 T14、T15、T16 的路徑判斷和 B15、B16 的四人封路。4P setup、Crowd jumps、Actions 涵蓋 T30–T36。4P walls、4P wins、Restart 分別對應 T37–T39。Codec 檢查連線訊息的編碼與解碼（N01–N03）。
 
 四行結果後應顯示 `WaitMsg`。`RUN_BOARD_TESTS EQU 0` 時略過全部自測與這次等待，直接進主選單。若其他測試群組失敗，可在 `tests/board_tests.inc` 對應的 `xxxFailed` 標籤設中斷點。
 
@@ -104,3 +104,41 @@ B09、B10、B15、B16 都呼叫 `TestPathCandidate`。它備份 `SIZEOF GameStat
 | 結束畫面 | 分四局讓 P1～P4 各勝一次，再按方向鍵、`F`、`Enter` | 側欄與頁尾的勝者代號、顏色一致，無移動提示，棋局不變。`N` 同模式新局、`M` 回主選單、`Q` 離開 |
 
 **四方勝利走法**　每次只走一步並按 `Enter`。指定勝者若為 P1 或 P2，先向左兩回合，再分別往下或往上走八回合。若為 P3 或 P4，先向上兩回合，再分別往右或往左走八回合。其餘玩家留在起始邊來回走，P1、P2 先右再左，P3、P4 先下再上，讓出第 2 欄或第 2 列。
+
+## 連線驗收
+
+### Relay 單元測試
+
+```bash
+python -m unittest discover server -v
+```
+
+涵蓋依加入順序發座位、只轉給同房其他人、丟掉長度不對的行、拒絕錯誤 JOIN／滿房／人數不同、有人離開時通知其他人並釋放房號、開局前離開不佔位。
+
+### 編解碼自測（Codec）
+
+| 編號 | 內容 | 預期 |
+|---|---|---|
+| N01 | 移動 0、80，牆 H(3,4)、V(7,0) 編碼後再解碼 | 依序為 `M00`、`M80`、`H34`、`V70` 加 LF，解碼後與原動作逐位元組相同 |
+| N02 | 移動 81、牆 row 8、牆 col 8、方向 `WALL_NONE`、`ACTION_QUIT` | `EncodeAction` 全部拒絕 |
+| N03 | `M4x`、`H3:`、`M/0`、`X12`、結尾 CR 而非 LF；另有 `Q__` | 前五則回 `ACTION_NONE`，`Q__` 回 `ACTION_QUIT` |
+
+### 實機連線
+
+在同一台電腦開 relay（`python server\relay.py`）和兩個 `main.exe` 視窗，伺服器輸入 `127.0.0.1`。
+
+| 項目 | 操作 | 預期 |
+|---|---|---|
+| 配對 | A、B 都按 `3`、`2`，房號 `T1` | A 先等待；B 加入後兩邊同時開局。標題 `ONLINE 2P MATCH`，A 的 P1、B 的 P2 標 `YOU`，P2 先手 |
+| 同步 | 輪流移動、跳躍、放牆 | 兩邊盤面、牆色與庫存始終一致；等待方 footer 顯示等待訊息 |
+| 非法動作 | 輪到自己時選非法格或封路牆 | 只在本機顯示錯誤，不送出，對方不受影響 |
+| 等待時按鍵 | 對方回合時按方向鍵、`Enter` | 不影響任何一邊；輪到自己時游標從自己的棋子開始 |
+| 暫停 | 等待時按 `Esc`，再按 `Esc` | 顯示 `M Leave match / Q Quit / Esc Resume`；繼續後照常收到對方動作 |
+| 離開 | 一方暫停按 `M` | 該方回主選單；另一方顯示 `A player left the match.`，按鍵回主選單 |
+| 斷線 | 對局中關掉 relay | 等待中的一方與正在思考的一方都在約 1 秒內顯示 `Connection to the server lost.` |
+| 自己回合時對方離開 | 輪到 A 時，B 在等待中按 `Esc`、`M` | A 不必先下棋，立刻顯示 `A player left the match.` |
+| 勝負 | 一方走到終點 | 兩邊同時顯示同一位勝者，選單只有 `M`、`Q` |
+| 大廳錯誤 | 房號輸入 `a-b`；伺服器輸入 `127.0.0.1:0`；第三人加入已開局的房間；人數不同的房間 | 分別提示房號格式、port 錯誤、房間已在對戰、人數不符 |
+| 取消 | 等待配對時按 `Esc` | 回主選單，relay 釋放該座位 |
+| 四人 | 四個視窗選 `4` 同一房號 | 座位 P1–P4，順時針 P2 → P3 → P1 → P4，四邊盤面一致 |
+

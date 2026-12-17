@@ -38,10 +38,14 @@ INCLUDE src\rules\path.inc
 INCLUDE src\rules\rules.inc
 ; GameManager: the only module that commits changes to the real game
 INCLUDE src\game\game.inc
+; Net: Winsock connection to the relay and the 4-byte message codec
+INCLUDE src\net\net.inc
 ; Input, Renderer, Menu: keyboard and console screen
 INCLUDE src\ui\input.inc
 INCLUDE src\ui\render.inc
 INCLUDE src\ui\menu.inc
+; Online: room lobby and the remote action source
+INCLUDE src\app\online.inc
 ; Match: the game loop that connects action sources to GameManager
 INCLUDE src\app\match.inc
 IF RUN_BOARD_TESTS

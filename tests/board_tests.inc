@@ -1017,6 +1017,102 @@ restartFailed:
     ret
 TestRestarts ENDP
 
+; Online message codec cases: each action and its exact 4-byte message
+.data
+    codecText       BYTE "Codec",0
+    codecActions    GameAction <ACTION_MOVE, 0, 0, 0, 0>
+                    GameAction <ACTION_MOVE, CELL_COUNT - 1, 0, 0, 0>
+                    GameAction <ACTION_WALL, 0, 3, 4, WALL_HORIZONTAL>
+                    GameAction <ACTION_WALL, 0, WALL_ROWS - 1, 0, WALL_VERTICAL>
+    codecMessages   BYTE "M00", 0Ah, "M80", 0Ah, "H34", 0Ah, "V70", 0Ah
+    CODEC_CASES     EQU 4
+    ; out of range or not sendable: EncodeAction must refuse
+    codecRefused    GameAction <ACTION_MOVE, CELL_COUNT, 0, 0, 0>
+                    GameAction <ACTION_WALL, 0, WALL_ROWS, 0, WALL_HORIZONTAL>
+                    GameAction <ACTION_WALL, 0, 0, WALL_COLS, WALL_VERTICAL>
+                    GameAction <ACTION_WALL, 0, 0, 0, WALL_NONE>
+                    GameAction <ACTION_QUIT, 0, 0, 0, 0>
+    REFUSED_CASES   EQU 5
+    ; malformed: bad digit, ':' just above '9', '/' just below '0', unknown letter, missing LF
+    codecMalformed  BYTE "M4x", 0Ah, "H3:", 0Ah, "M/0", 0Ah, "X12", 0Ah, "M12", 0Dh
+    MALFORMED_CASES EQU 5
+    codecQuit       BYTE "Q__", 0Ah
+
+.code
+; TestNetCodec - EncodeAction / DecodeMessage round trips, refusals and malformed messages
+; in:  none
+; out: EAX = 1 pass, 0 fail
+; clobbers: eax, ecx, edx, flags
+TestNetCodec PROC USES ebx esi edi
+    LOCAL message[NET_MSG_LEN]:BYTE, decoded:GameAction
+
+    xor ebx, ebx
+checkCodecCase:
+    ; encode: exact bytes
+    mov eax, ebx
+    imul eax, eax, SIZEOF GameAction
+    lea esi, codecActions[eax]
+    invoke EncodeAction, esi, ADDR message
+    test eax, eax
+    jz codecFailed
+    lea esi, message
+    lea edi, codecMessages[ebx*NET_MSG_LEN]
+    mov ecx, NET_MSG_LEN
+    cld
+    repe cmpsb
+    jne codecFailed
+    ; decode into a zeroed action: unused fields stay 0, so the whole struct must match
+    lea edi, decoded
+    mov ecx, SIZEOF GameAction
+    xor al, al
+    rep stosb
+    lea esi, codecMessages[ebx*NET_MSG_LEN]
+    invoke DecodeMessage, esi, ADDR decoded
+    mov edx, ebx
+    imul edx, edx, SIZEOF GameAction
+    lea esi, codecActions[edx]
+    cmp eax, [esi].GameAction.actKind
+    jne codecFailed
+    lea edi, decoded
+    mov ecx, SIZEOF GameAction
+    repe cmpsb
+    jne codecFailed
+    inc ebx
+    cmp ebx, CODEC_CASES
+    jb checkCodecCase
+
+    xor ebx, ebx
+checkRefused:
+    mov eax, ebx
+    imul eax, eax, SIZEOF GameAction
+    lea esi, codecRefused[eax]
+    invoke EncodeAction, esi, ADDR message
+    test eax, eax
+    jnz codecFailed
+    inc ebx
+    cmp ebx, REFUSED_CASES
+    jb checkRefused
+
+    xor ebx, ebx
+checkMalformed:
+    lea esi, codecMalformed[ebx*NET_MSG_LEN]
+    invoke DecodeMessage, esi, ADDR decoded
+    cmp eax, ACTION_NONE
+    jne codecFailed
+    inc ebx
+    cmp ebx, MALFORMED_CASES
+    jb checkMalformed
+
+    invoke DecodeMessage, ADDR codecQuit, ADDR decoded
+    cmp eax, ACTION_QUIT
+    jne codecFailed
+    mov eax, 1
+    ret
+codecFailed:
+    xor eax, eax
+    ret
+TestNetCodec ENDP
+
 ; ReportBoardTest - print one [PASS]/[FAIL] entry
 ; in:  pName, passed (1/0)
 ; out: none
@@ -1033,7 +1129,7 @@ printResult:
     ret
 ReportBoardTest ENDP
 
-; RunBoardTests - run all self-test groups, four per line
+; RunBoardTests - run all self-test groups, four or five per line
 ; in:  none
 ; out: none
 ; clobbers: eax, ecx, edx, flags
@@ -1047,6 +1143,8 @@ RunBoardTests PROC USES ebx
     invoke ReportBoardTest, OFFSET edgeText, eax
     call TestRestarts
     invoke ReportBoardTest, OFFSET restartText, eax
+    call TestNetCodec
+    invoke ReportBoardTest, OFFSET codecText, eax
     call Crlf
     call TestGoalRows
     invoke ReportBoardTest, OFFSET goalText, eax

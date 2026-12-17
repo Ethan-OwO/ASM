@@ -20,7 +20,18 @@ main.exe
 
 - `make.bat` 必須在 repo **根目錄**執行，因為 `main.asm` 以根目錄為基準 `INCLUDE src\...`。
 - 主控台視窗至少 74 × 25，完整版面需要 110 × 43。
-- 預設先跑自測，按任意鍵進主選單。`1` 本機雙人、`2` 本機四人、`3` 連線尚未開放、`Q` 離開。
+- 預設先跑自測，按任意鍵進主選單。`1` 本機雙人、`2` 本機四人、`3` 連線、`Q` 離開。
+
+## 連線對戰
+
+兩台（或四台）電腦都連到同一個 relay 伺服器，輸入相同房號就會配對。
+
+1. 伺服器：`python3 server/relay.py`（預設聽 `0.0.0.0:7777`）。本機測試可直接在自己電腦跑。
+2. 每位玩家在主選單按 `3`，選人數 `2` 或 `4`，輸入伺服器位址（`IP` 或 `IP:port`，直接 Enter 用 `config.inc` 的 `NET_DEFAULT_HOST`），再輸入房號（1–8 個英數字）。
+3. 人數到齊自動開局。先加入的是 P1，第二位是 P2（先手），依此類推。側欄標 `YOU` 的是自己。
+4. 對手回合時畫面顯示等待訊息，`Esc` 可開暫停選單（`M` 離開對局、`Q` 結束程式）。任何一人離開或斷線，其他人會看到提示並回主選單。
+
+連線版沒有「再來一局」與斷線重連；要再玩就重新加入房間。
 
 ## 遊戲規則
 
@@ -52,8 +63,11 @@ src/config.inc        常數、結構、PROTO
 src/core/             棋盤查詢（board.inc）、玩家狀態（player.inc）
 src/rules/            BFS 路徑檢查（path.inc）、移動與放牆驗證（rules.inc）
 src/game/game.inc     初始化、ApplyAction（驗證 → 提交 → 判勝 / 換手）
+src/net/net.inc       Winsock 連線與 4 byte 訊息編解碼
 src/ui/               鍵盤輸入、畫面繪製、選單（主選單／暫停／結束）
+src/app/online.inc    連線大廳與遠端動作來源
 src/app/match.inc     一局的主迴圈與動作來源分派
+server/               relay.py（連線伺服器）、測試、systemd 設定
 tests/board_tests.inc 自測
 docs/                 架構規格與測試案例
 ```
@@ -70,15 +84,16 @@ docs/                 架構規格與測試案例
 | 5 | 鍵盤操作、預覽、提示與錯誤回饋 | 已寫 |
 | 6 | 選單、暫停、重開、結束畫面 | 已寫 |
 | 4P | 本機四人對戰與模式切換 | 已寫 |
+| Online | relay 配對、lockstep 連線對戰（2P / 4P） | 已寫 |
 
 最新改動與完整驗收流程請見下方「測試」。
 
 ## 測試
 
-`src/config.inc` 中 `RUN_BOARD_TESTS EQU 1`（預設）時，`main.exe` 啟動會先印出 16 組自測結果。全部通過時的預期輸出如下。
+`src/config.inc` 中 `RUN_BOARD_TESTS EQU 1`（預設）時，`main.exe` 啟動會先印出 17 組自測結果。全部通過時的預期輸出如下。
 
 ```text
-  [PASS] Reset  [PASS] Cells  [PASS] Edges  [PASS] Restart
+  [PASS] Reset  [PASS] Cells  [PASS] Edges  [PASS] Restart  [PASS] Codec
   [PASS] Goal rows  [PASS] Wall spans  [PASS] Owners  [PASS] 4P wins
   [PASS] Moves  [PASS] Jumps  [PASS] Walls  [PASS] BFS
   [PASS] 4P setup  [PASS] Crowd jumps  [PASS] Actions  [PASS] 4P walls

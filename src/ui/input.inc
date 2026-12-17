@@ -2,8 +2,8 @@
 ; May change UI selection state only (cursor, mode, wall kind), never the real game.
 ;
 ; ReadLocalAction is the only entry point and its interface is fixed:
-;   GetNextAction in match.inc calls it for SOURCE_LOCAL seats;
-;   the online version calls ReadRemoteAction there instead, producing the same GameAction.
+;   GetNextAction in match.inc calls it for SOURCE_LOCAL seats and
+;   ReadRemoteAction (online.inc) for SOURCE_REMOTE seats; both produce the same GameAction.
 
 ; ResetSelection - reset cursor to the player's cell in move mode
 ; in:  pGame (read only), playerId, pSel (SelectionState)
@@ -36,6 +36,40 @@ resetSelDone:
     ret
 ResetSelection ENDP
 
+IFNDEF GetNumberOfConsoleInputEvents
+    GetNumberOfConsoleInputEvents PROTO, :DWORD, :PTR DWORD
+ENDIF
+
+; KeyFromRecord - check whether a console input record is a key press
+; in:  pRecord (INPUT_RECORD, read only)
+; out: EAX = 0 not a key press; else bit 16 set, AL = ASCII code (0 for special keys), AH = scan code
+; clobbers: eax, edx, flags
+KeyFromRecord PROC, pRecord:PTR INPUT_RECORD
+    ; key releases, mouse, focus and resize events are not keys
+    mov edx, pRecord
+    cmp [edx].INPUT_RECORD.EventType, KEY_EVENT
+    jne notKeyPress
+    cmp [edx].INPUT_RECORD.Event.bKeyDown, 0
+    je notKeyPress
+    ; Shift, Ctrl, Alt (VK 10h-12h) and Caps Lock (VK 14h) alone are not keys
+    movzx eax, [edx].INPUT_RECORD.Event.wVirtualKeyCode
+    cmp eax, 10h
+    jb keyPressReady
+    cmp eax, 12h
+    jbe notKeyPress
+    cmp eax, 14h
+    je notKeyPress
+keyPressReady:
+    ; bit 16 keeps EAX nonzero for keys whose ASCII and scan codes are both 0
+    mov eax, 10000h
+    mov al, [edx].INPUT_RECORD.Event.uChar.AsciiChar
+    mov ah, BYTE PTR [edx].INPUT_RECORD.Event.wVirtualScanCode
+    ret
+notKeyPress:
+    xor eax, eax
+    ret
+KeyFromRecord ENDP
+
 ; ReadKeyEvent - wait for the next key press; keys typed meanwhile stay queued
 ; in:  none
 ; out: AL = ASCII code (0 for arrows and other special keys), AH = scan code
@@ -52,33 +86,49 @@ nextEvent:
     jz noKeyEvent
     cmp count, 0
     je nextEvent
-    cmp rec.EventType, KEY_EVENT
-    jne nextEvent
-    cmp rec.Event.bKeyDown, 0
-    je nextEvent
-    ; Shift, Ctrl, Alt (VK 10h-12h) and Caps Lock (VK 14h) alone are not keys
-    movzx eax, rec.Event.wVirtualKeyCode
-    cmp eax, 10h
-    jb keyEventReady
-    cmp eax, 12h
-    jbe nextEvent
-    cmp eax, 14h
-    je nextEvent
-keyEventReady:
-    mov al, rec.Event.uChar.AsciiChar
-    mov ah, BYTE PTR rec.Event.wVirtualScanCode
+    invoke KeyFromRecord, ADDR rec
+    test eax, eax
+    jz nextEvent
     ret
 noKeyEvent:
     xor eax, eax
     ret
 ReadKeyEvent ENDP
 
-; ReadCommand - read one key via ReadKeyEvent and map it to a CMD_* code
+; PeekKeyEvent - take one key press if one is waiting, without blocking
 ; in:  none
-; out: EAX = CMD_NONE or CMD_UP..CMD_QUIT
+; out: EAX = 0 no key waiting; else bit 16 set, AL = ASCII code, AH = scan code
 ; clobbers: eax, ecx, edx, flags
-ReadCommand PROC
-    call ReadKeyEvent
+PeekKeyEvent PROC USES ebx
+    LOCAL rec:INPUT_RECORD, count:DWORD
+    ; ReadConsoleInput blocks on an empty buffer, so look at the event count first.
+    ; Non-key events in front are consumed, or a pending focus event would hide later keys.
+    invoke GetStdHandle, STD_INPUT_HANDLE
+    mov ebx, eax
+peekNext:
+    invoke GetNumberOfConsoleInputEvents, ebx, ADDR count
+    test eax, eax
+    jz noKeyWaiting
+    cmp count, 0
+    je noKeyWaiting
+    invoke ReadConsoleInput, ebx, ADDR rec, 1, ADDR count
+    test eax, eax
+    jz noKeyWaiting
+    invoke KeyFromRecord, ADDR rec
+    test eax, eax
+    jz peekNext
+    ret
+noKeyWaiting:
+    xor eax, eax
+    ret
+PeekKeyEvent ENDP
+
+; CommandFromKey - map a key from ReadKeyEvent or PeekKeyEvent to a CMD_* code
+; in:  keyCode (AL = ASCII code, AH = scan code)
+; out: EAX = CMD_NONE or CMD_UP..CMD_QUIT
+; clobbers: eax, flags
+CommandFromKey PROC, keyCode:DWORD
+    mov eax, keyCode
     test al, al
     jz checkScanCode
     cmp al, 0E0h
@@ -162,7 +212,54 @@ cmdMainMenu:
 cmdQuit:
     mov eax, CMD_QUIT
     ret
+CommandFromKey ENDP
+
+; ReadCommand - read one key via ReadKeyEvent and map it to a CMD_* code
+; in:  none
+; out: EAX = CMD_NONE or CMD_UP..CMD_QUIT
+; clobbers: eax, ecx, edx, flags
+ReadCommand PROC
+    call ReadKeyEvent
+    invoke CommandFromKey, eax
+    ret
 ReadCommand ENDP
+
+; ReadTurnCommand - ReadCommand for your own turn; online it also watches the connection
+; in:  none
+; out: EAX = CMD_NONE..CMD_QUIT, or CMD_NET_CLOSED with netCloseReason set
+; clobbers: eax, ecx, edx, flags
+ReadTurnCommand PROC
+    LOCAL message[NET_MSG_LEN]:BYTE
+    cmp netSeat, NO_PLAYER
+    jne watchTurn
+    call ReadCommand
+    ret
+watchTurn:
+    ; without this, a player who left during your turn is only noticed when your move
+    ; fails to send. Nothing else should arrive now: only the player on turn sends.
+    invoke NetPollMessage, ADDR message, NET_POLL_MS
+    cmp eax, NET_POLL_CLOSED
+    je turnLost
+    cmp eax, NET_POLL_MESSAGE
+    je turnMessage
+    call PeekKeyEvent
+    test eax, eax
+    jz watchTurn
+    invoke CommandFromKey, eax
+    ret
+turnMessage:
+    mov netCloseReason, NETR_PEER_LEFT
+    cmp message[0], 'Q'
+    je turnEnded
+    mov netCloseReason, NETR_DESYNC
+    jmp turnEnded
+turnLost:
+    mov netCloseReason, NETR_LOST
+turnEnded:
+    mov eax, CMD_NET_CLOSED
+    ret
+ReadTurnCommand ENDP
+
 
 ; UpdateSelection - update cursor, mode or wall orientation for a command
 ; in:  pSel (SelectionState), command (CMD_*)
@@ -285,7 +382,7 @@ UpdateSelection ENDP
 ; ReadLocalAction - let the current player pick an action with the keyboard
 ; in:  pGame (read only; currentPlayer is the one to move),
 ;      pAction (in: the rejected previous action or ACTION_NONE; out: next action)
-; out: none; fills pAction
+; out: none; fills pAction (ACTION_NET_CLOSED if an online connection ends meanwhile)
 ; clobbers: eax, ecx, edx, flags
 ReadLocalAction PROC USES ebx esi edi, pGame:PTR GameState, pAction:PTR GameAction
     LOCAL sel:SelectionState
@@ -312,8 +409,10 @@ selectionReady:
     invoke DrawSelection, esi, ADDR sel
 
 readActionLoop:
-    call ReadCommand
+    call ReadTurnCommand
     mov ebx, eax
+    cmp ebx, CMD_NET_CLOSED
+    je netClosedSelection
     ; while the console is too small the board is hidden: ignore game keys,
     ; redraw on any key so play resumes once the window is enlarged, Esc returns to the menu
     invoke IsBoardVisible
@@ -383,5 +482,9 @@ quitSelection:
 
 exitAppSelection:
     mov [edi].GameAction.actKind, ACTION_EXIT_APP
+    ret
+
+netClosedSelection:
+    mov [edi].GameAction.actKind, ACTION_NET_CLOSED
     ret
 ReadLocalAction ENDP
