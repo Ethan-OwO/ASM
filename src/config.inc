@@ -254,6 +254,10 @@ ORIGIN_Y            EQU 3
 PANEL_GAP           EQU 4
 PANEL_W             EQU 32
 PANEL_H             EQU 17
+; legend and controls rows: sample, label, second sample, second label (from panelX)
+PANEL_LABEL1_X      EQU 7       ; after " WASD "; left labels are at most 6 characters
+PANEL_SAMPLE2_X     EQU 14
+PANEL_LABEL2_X      EQU 22      ; after " Enter "; ends at most at column 30 of 32
 FOOTER_W            EQU 56      ; width of a footer message
 FOOTER_H            EQU 5
 BOARD_W             EQU BOARD_COLS * (TILE_W + GAP_W) - GAP_W
