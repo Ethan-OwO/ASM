@@ -79,6 +79,12 @@ python3 server/relay.py --port 9000  # 改用其他 port
 
 連線版不支援斷線重連與「再來一局」，要再玩一次請重新加入房間。
 
+## 畫面更新
+
+遊戲先在記憶體中畫好棋盤、選取提示和訊息，再用一次 `WriteConsoleOutputA` 提交一般畫面。這樣移動游標時就不會先清空主控台。無效按鍵和已到邊界的移動都不重畫，視窗改變時會重新選擇版面。原生文字游標在執行期間隱藏，正常離開時恢復。
+
+完整與精簡版面共用 18,920 bytes 的靜態緩衝區。設計、呼叫次數與縮放處理見[架構的「主控台繪製」一節](docs/ARCHITECTURE.md#主控台繪製)。
+
 ## 專案結構
 
 ```text
@@ -89,10 +95,11 @@ src/core/             棋盤查詢（board.inc）、玩家狀態（player.inc）
 src/rules/            BFS 路徑檢查（path.inc）、移動與放牆驗證（rules.inc）
 src/game/game.inc     初始化、套用動作、判勝與換手
 src/net/net.inc       Winsock 連線與訊息編解碼
-src/ui/               鍵盤輸入、畫面繪製、選單
+src/ui/buffer.inc     主控台設定、字元與顏色緩衝區、矩形輸出
+src/ui/               鍵盤輸入（input.inc）、畫面組合（render.inc）、選單（menu.inc）
 src/app/              一局的主迴圈（match.inc）、連線大廳（online.inc）
 server/               relay 伺服器、單元測試、systemd 設定範例
-tests/                啟動自測
+tests/                啟動自測（含緩衝區與畫面自測 render_tests.inc）
 docs/                 架構規格與測試案例
 ```
 
@@ -100,9 +107,18 @@ docs/                 架構規格與測試案例
 
 ## 測試
 
-- **自測**：`src/config.inc` 的 `RUN_BOARD_TESTS EQU 1`（預設）時，`main.exe` 啟動會印出 17 組 `[PASS]` / `[FAIL]`。設為 `0` 則直接進主選單。
+- **自測**：`src/config.inc` 的 `RUN_BOARD_TESTS EQU 1`（預設）時，`main.exe` 啟動會顯示 19 組 `[PASS]` / `[FAIL]`。設為 `0` 則直接進主選單。全部通過時的預期輸出：
+
+```text
+  [PASS] Reset  [PASS] Cells  [PASS] Edges  [PASS] Restart
+  [PASS] Codec  [PASS] Goal rows  [PASS] Wall spans  [PASS] Owners
+  [PASS] 4P wins  [PASS] Moves  [PASS] Jumps  [PASS] Walls
+  [PASS] BFS  [PASS] 4P setup  [PASS] Crowd jumps  [PASS] Actions
+  [PASS] 4P walls  [PASS] Buffer  [PASS] Render  Press any key to continue...
+```
+
 - **Relay**：`python -m unittest discover server`
-- **手動驗收**：規則、介面與連線的驗收案例見 [docs/TESTING.md](docs/TESTING.md)。
+- **手動驗收**：規則、介面、畫面與連線的驗收案例見 [docs/TESTING.md](docs/TESTING.md)。
 
 ## 參與開發
 
