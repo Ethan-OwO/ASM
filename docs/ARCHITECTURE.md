@@ -198,7 +198,7 @@ flowchart TD
 | `DrawActionMessage` | `errCode` | 無（在 footer 印出拒絕原因） |
 | `RunMatch` | `mode` | `EAX = MODE_QUIT` 結束程式，或非零回主選單 |
 
-`ShowMainMenu` 接受 `1`、`2`、`3`（連線，見第 7 節）、`Q` 或 `Esc`。`RunMatch` 將 `MODE_LOCAL_2P`、`MODE_LOCAL_4P` 對應到 `PLAYERS_2P`、`PLAYERS_4P`。暫停和結算的 `N` 都沿用這次選擇，呼叫 `InitializeGame` 重設所有座位、庫存、兩張牆表、回合及勝者。`M` 返回主選單重選。
+`ShowMainMenu` 接受 `1`、`2`、`3`（連線，見第 7 節）直接選，或以 `W`/`S`、上下鍵移動反白、`Enter` 確認；`Q` 或 `Esc` 離開。反白位置 `menuChoice` 跨回合保留，從對局按 `M` 回來時停在上次的模式。畫面由 `DrawMainMenu` 畫成一個 21 行高、置中於可視範圍（上限 110 × 43）的區塊：最上方是 5 行像素標題，每個像素是一格有背景色的空白（`PaintBlock`），所以不受字型或代碼頁（如 950）影響；可視寬度 ≥ 106 時每像素 2 欄（8 × 16 字型下接近正方形），否則 1 欄，標題寬 53 欄。下面依序是標語、帶四色玩家方塊的分隔線、選項（選中者為整列反白底條加 `>`）及操作提示。`RunMatch` 將 `MODE_LOCAL_2P`、`MODE_LOCAL_4P` 對應到 `PLAYERS_2P`、`PLAYERS_4P`。暫停和結算的 `N` 都沿用這次選擇，呼叫 `InitializeGame` 重設所有座位、庫存、兩張牆表、回合及勝者。`M` 返回主選單重選。
 
 兩種模式都由 `GetNextAction` 呼叫 `ReadLocalAction`，每回合以當前棋子重設游標。`ApplyAction` 拒絕時保留原局並提示同一位玩家；`RunMatch` 把被拒的動作留在 `pAction` 傳回，若是放牆就直接回到放牆模式、停在同一個錨點與方向。成功或新局時 `pAction` 先設為 `ACTION_NONE`。成功後由 `AdvanceTurn` 換手，若移動抵達目標邊則保留當前玩家，以 `MENU_GAME_OVER` 進入 `ShowMatchMenu`。勝後再送動作會得到 `ERR_GAME_OVER`。
 

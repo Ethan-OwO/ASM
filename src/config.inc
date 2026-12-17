@@ -277,8 +277,25 @@ SPIN_STEP_MS        EQU 250     ; online wait: the spinner advances this often
 INTRO_MS            EQU 3000    ; online: how long the seat screen stays before the match
 INTRO_POLL_MS       EQU 50      ; seat screen: sleep between key checks
 
-MENU_X              EQU 4       ; main menu top-left corner
+MENU_X              EQU 4       ; online lobby and seat screens: top-left corner
 MENU_Y              EQU 2
+
+; Main menu: a pixel title made of coloured blank cells, then the option list.
+; Rows are offsets from the top of the block, which is centred in the window.
+TITLE_ROWS          EQU 5
+TITLE_COLS          EQU 53      ; 9 letters of 5 pixels and 8 one-pixel gaps
+TITLE_BIG_PIXEL     EQU 2       ; two columns per pixel make it square on an 8 x 16 font
+MENU_ITEM_COUNT     EQU 4
+MENU_ITEM_W         EQU 52      ; width of the highlight bar and the divider
+MENU_TAG_ROW        EQU 7
+MENU_RULE_ROW       EQU 9
+MENU_ITEM_ROW       EQU 11      ; first option; the rows below are in menuItemRow
+MENU_HINT_ROW       EQU 20
+MENU_BLOCK_H        EQU 21
+MENU_KEY_X          EQU 3       ; columns inside the bar
+MENU_LABEL_X        EQU 8
+MENU_DESC_X         EQU 20
+MENU_CHIP_GROUP_W   EQU 14      ; four 2-column player chips, 2 columns apart
 
 COLOR_TEXT          EQU lightGray
 COLOR_MUTED         EQU gray
@@ -295,6 +312,10 @@ COLOR_RIGHT         EQU white + (magenta * 16)
 COLOR_VALID         EQU lightGreen
 COLOR_VALID_CURSOR  EQU black + (COLOR_VALID * 16)
 COLOR_INVALID       EQU lightRed
+COLOR_LABEL         EQU white
+COLOR_KEYCAP        EQU black + (gray * 16)
+COLOR_KEYCAP_ON     EQU black + (white * 16)
+COLOR_MENU_BAR      EQU black + (lightCyan * 16)
 
 ; Forward declarations for cross-module calls in dependency order.
 InitializeGame     PROTO, pGame:PTR GameState, playerCount:DWORD
