@@ -79,8 +79,10 @@ BLANK_CELL EQU (COLOR_TEXT SHL 16) + ' '
     ; COLOR_TILE once the palette holds the tile grey, else plain grey tiles
     tileInk         DWORD COLOR_TILE_PLAIN
     ; entries changed by SetBoardPalette and their new colours
-    paletteSlots    DWORD TILE_SLOT, red, blue, brown, magenta
-    paletteColors   DWORD RGB_TILE, RGB_EDGE_P1, RGB_EDGE_P2, RGB_EDGE_P3, RGB_EDGE_P4
+    ; grooves are black until the palette holds the groove grey
+    grooveInk       DWORD COLOR_GROOVE_PLAIN
+    paletteSlots    DWORD TILE_SLOT, GROOVE_SLOT
+    paletteColors   DWORD RGB_TILE, RGB_GROOVE
     savedPalette    DWORD 16 DUP(0)
     getInfoEx       PConsoleInfoEx 0
     setInfoEx       PConsoleInfoEx 0
@@ -139,6 +141,7 @@ nextRgb:
     cmp ecx, PALETTE_SLOTS
     jb nextRgb
     mov tileInk, COLOR_TILE
+    mov grooveInk, COLOR_GROOVE
     jmp paletteReady
 consolePalette:
     ; before FitConsoleWindow: setting the palette also rewrites the window rectangle
@@ -146,6 +149,7 @@ consolePalette:
     test eax, eax
     jz paletteReady
     mov tileInk, COLOR_TILE
+    mov grooveInk, COLOR_GROOVE
     mov paletteChanged, 1
 paletteReady:
     call FitConsoleWindow

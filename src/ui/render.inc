@@ -48,19 +48,13 @@
     ; local 2P, local 4P, online 2P, online 4P
     matchTitles     DWORD OFFSET local2Title, OFFSET local4Title, OFFSET online2Title, OFFSET online4Title
 
-    cursorSmallTag  BYTE "><",0
-    conflictRow     BYTE "!!",0
-    conflictH       BYTE "H!",0
-    conflictV       BYTE "V!",0
     legendTitle     BYTE "LEGEND",0
     legendTile      BYTE "    ",0
     moveLabel       BYTE "Move",0
     lastMoveLabel   BYTE "Last move",0
     wallLabel       BYTE "Wall",0
-    lastWallSample  BYTE "==",0
     lastWallLabel   BYTE "Last wall",0
     validLabel      BYTE "Valid",0
-    invalidSample   BYTE "!!",0
     invalidLabel    BYTE "Invalid",0
     keysTitle       BYTE "CONTROLS",0
     keyMove         BYTE " WASD ",0
@@ -234,7 +228,7 @@ nextColumnLabel:
     ret
 DrawColumnLabels ENDP
 
-; DrawBoardRow - draw one row: its label and tiles; start edges fill whole cells (grooves stay blank)
+; DrawBoardRow - draw one row: its label and tiles; start edges fill whole cells
 ; in:  gridRow (valid row), playerCount
 ; out: none
 ; clobbers: eax, ecx, edx, flags
@@ -276,12 +270,12 @@ paintTile:
     ret
 DrawBoardRow ENDP
 
-; DrawPlayers - draw each pawn as a bright block in the middle of its cell, full height
+; DrawPlayers - fill each pawn's whole cell with its player's bright colour
 ; in:  pGame (read only)
 ; out: none
 ; clobbers: eax, ecx, edx, flags
 DrawPlayers PROC USES esi edi, pGame:PTR GameState
-    LOCAL gridRow:DWORD, gridCol:DWORD, pawnInk:DWORD, pawnWidth:DWORD
+    LOCAL gridRow:DWORD, gridCol:DWORD, pawnInk:DWORD
 
     mov edi, pGame
     lea edi, [edi].GameState.players
@@ -290,24 +284,12 @@ drawPawn:
     invoke IndexToCell, [edi].PlayerState.cellId, ADDR gridRow, ADDR gridCol
     test eax, eax
     jz nextPawn
-    ; the bright colour as background (bits 4-7); the cell's own colour stays visible at
-    ; the sides, so a pawn reads as a piece standing on a cell, even on a start edge.
-    ; A small cell is narrower than PAWN_W, so there the pawn fills it.
+    ; the bright colour as background (bits 4-7); start edges use the dark shade
     mov eax, playerInk[esi*TYPE DWORD]
     shl eax, 4
     mov pawnInk, eax
-    mov eax, tileWidth
-    cmp eax, PAWN_W
-    jbe pawnWidthReady
-    mov eax, PAWN_W
-pawnWidthReady:
-    mov pawnWidth, eax
     invoke GridToScreen, gridRow, gridCol
-    mov ecx, tileWidth
-    sub ecx, pawnWidth
-    shr ecx, 1
-    add eax, ecx
-    invoke PaintBlock, eax, edx, pawnWidth, tileHeight, pawnInk, ' '
+    invoke PaintBlock, eax, edx, tileWidth, tileHeight, pawnInk, ' '
 nextPawn:
     add edi, SIZEOF PlayerState
     inc esi
@@ -338,7 +320,7 @@ DrawLastMove ENDP
 ; out: none
 ; clobbers: eax, ecx, edx, flags
 DrawWalls PROC USES ebx esi edi, pGame:PTR GameState
-    LOCAL wallInk:DWORD, wallGlyph:DWORD
+    LOCAL wallInk:DWORD, wallX:DWORD, wallY:DWORD, stripe:DWORD
     ; walls with no owner (test fixtures) use a neutral colour
 
     mov edi, pGame
@@ -355,16 +337,8 @@ drawAnchor:
     mov wallInk, eax
 locateWall:
     ; coloured spaces (the colour is the background, bits 4-7), not block characters:
-    ; those change width under code page 950. The newest wall also gets black stripes.
+    ; those change width under code page 950
     shl wallInk, 4
-    mov wallGlyph, ' '
-    cmp esi, lastWallIndex
-    jne wallInkReady
-    mov wallGlyph, '='
-    cmp ebx, WALL_HORIZONTAL
-    je wallInkReady
-    mov wallGlyph, '|'
-wallInkReady:
     mov eax, esi
     xor edx, edx
     mov ecx, WALL_COLS
@@ -373,17 +347,47 @@ wallInkReady:
     cmp ebx, WALL_HORIZONTAL
     jne drawVertical
     add edx, tileHeight
+    mov wallX, eax
+    mov wallY, edx
     mov ecx, tileWidth
     lea ecx, [ecx*2 + GAP_W]
-    invoke PaintBlock, eax, edx, ecx, GAP_H, wallInk, wallGlyph
+    invoke PaintBlock, eax, edx, ecx, GAP_H, wallInk, ' '
+    cmp esi, lastWallIndex
+    jne nextWall
+    ; the newest wall: a white block in every other column
+    mov stripe, 1
+horizontalStripe:
+    mov eax, wallX
+    add eax, stripe
+    invoke PaintBlock, eax, wallY, 1, GAP_H, COLOR_STRIPE, ' '
+    add stripe, 2
+    mov eax, tileWidth
+    lea eax, [eax*2 + GAP_W]
+    cmp stripe, eax
+    jb horizontalStripe
     jmp nextWall
 drawVertical:
     cmp ebx, WALL_VERTICAL
     jne nextWall
     add eax, tileWidth
+    mov wallX, eax
+    mov wallY, edx
     mov ecx, tileHeight
     lea ecx, [ecx*2 + GAP_H]
-    invoke PaintBlock, eax, edx, GAP_W, ecx, wallInk, wallGlyph
+    invoke PaintBlock, eax, edx, GAP_W, ecx, wallInk, ' '
+    cmp esi, lastWallIndex
+    jne nextWall
+    ; the newest wall: a white block in every other row
+    mov stripe, 1
+verticalStripe:
+    mov eax, wallY
+    add eax, stripe
+    invoke PaintBlock, wallX, eax, GAP_W, 1, COLOR_STRIPE, ' '
+    add stripe, 2
+    mov eax, tileHeight
+    lea eax, [eax*2 + GAP_H]
+    cmp stripe, eax
+    jb verticalStripe
 nextWall:
     inc esi
     cmp esi, WALL_COUNT
@@ -454,14 +458,12 @@ DrawMoveCursor PROC USES ebx esi edi, pGame:PTR GameState, pSel:PTR SelectionSta
     invoke PaintBlock, ebx, edi, MARK_W, 1, COLOR_CURSOR, ' '
     ret
 drawSmallCursor:
-    ; the mark would cover a whole small cell, so a pawn shows "><" in its own colour
+    ; the mark would cover a whole small cell, so on a pawn it takes only the left half
     invoke CellToIndex, [esi].SelectionState.selRow, [esi].SelectionState.selCol
     invoke GetPlayerAt, pGame, eax
     cmp eax, NO_PLAYER
     je emptyCursor
-    mov eax, playerInk[eax*TYPE DWORD]
-    shl eax, 4
-    invoke PrintAt, ebx, edi, eax, ADDR cursorSmallTag
+    invoke PaintBlock, ebx, edi, 1, 1, COLOR_CURSOR, ' '
     ret
 emptyCursor:
     invoke PaintBlock, ebx, edi, MARK_W, 1, COLOR_CURSOR, ' '
@@ -474,7 +476,7 @@ DrawMoveCursor ENDP
 ; out: none
 ; clobbers: eax, ecx, edx, flags
 DrawWallPreview PROC USES ebx esi edi, pGame:PTR GameState, pSel:PTR SelectionState
-    LOCAL previewInk:DWORD, previewGlyph:DWORD
+    LOCAL previewInk:DWORD
 
     mov esi, pSel
     mov edi, pGame
@@ -503,14 +505,12 @@ checkPreview:
 colourPreview:
     cmp previewResult, RESULT_OK
     jne invalidPreview
-    ; a solid bar like a placed wall, in the hint green (red with '!' when rejected)
+    ; a solid bar like a placed wall, in the hint green (red when rejected)
     mov previewInk, COLOR_HINT
-    mov previewGlyph, ' '
     jmp drawPreviewSpan
 
 invalidPreview:
     mov previewInk, COLOR_INVALID SHL 4
-    mov previewGlyph, '!'
 
 drawPreviewSpan:
     invoke GridToScreen, ebx, [esi].SelectionState.selCol
@@ -519,7 +519,7 @@ drawPreviewSpan:
     add edx, tileHeight
     mov ecx, tileWidth
     lea ecx, [ecx*2 + GAP_W]
-    invoke PaintBlock, eax, edx, ecx, GAP_H, previewInk, previewGlyph
+    invoke PaintBlock, eax, edx, ecx, GAP_H, previewInk, ' '
     jmp checkConflict
 previewVertical:
     cmp [esi].SelectionState.selWall, WALL_VERTICAL
@@ -527,22 +527,18 @@ previewVertical:
     add eax, tileWidth
     mov ecx, tileHeight
     lea ecx, [ecx*2 + GAP_H]
-    invoke PaintBlock, eax, edx, GAP_W, ecx, previewInk, previewGlyph
+    invoke PaintBlock, eax, edx, GAP_W, ecx, previewInk, ' '
 checkConflict:
     cmp previewResult, RESULT_OK
     je previewDone
-    ; Mark the anchor in the margins even when a fixed wall hides the preview.
+    ; Mark the anchor's row and column in the margins with red blocks, even when a
+    ; fixed wall hides the preview.
     invoke GridToScreen, ebx, [esi].SelectionState.selCol
     mov ebx, eax
     add ebx, tileWidth
     add edx, tileHeight
-    invoke PrintAt, ORIGIN_X - 3, edx, COLOR_INVALID, ADDR conflictRow
-    mov ecx, OFFSET conflictH
-    cmp [esi].SelectionState.selWall, WALL_HORIZONTAL
-    je markColumn
-    mov ecx, OFFSET conflictV
-markColumn:
-    invoke PrintAt, ebx, ORIGIN_Y - 1, COLOR_INVALID, ecx
+    invoke PaintBlock, ORIGIN_X - 3, edx, 2, 1, COLOR_INVALID SHL 4, ' '
+    invoke PaintBlock, ebx, ORIGIN_Y - 1, GAP_W, 1, COLOR_INVALID SHL 4, ' '
 previewDone:
     ret
 DrawWallPreview ENDP
@@ -635,14 +631,30 @@ markerReady:
     invoke PrintAt, eax, stockY, nameInk, stockNames[ebx*TYPE DWORD]
     mov ecx, goalSideTable[ebx*TYPE DWORD]
     invoke PrintAt, eax, stockY, playerInk[ebx*TYPE DWORD], goalTextBySide[ecx*TYPE DWORD]
-    ; one '|' per wall left, then one '.' per wall used
+    ; one block per wall left, bright and dark shades in turn so they can be counted,
+    ; then one dark grey block per wall used
     mov barX, eax
-    invoke PaintBlock, barX, stockY, [edi].PlayerState.remainingWalls, 1, playerInk[ebx*TYPE DWORD], '|'
-    mov eax, barX
-    add eax, [edi].PlayerState.remainingWalls
     mov ecx, wallsTotal
-    sub ecx, [edi].PlayerState.remainingWalls
-    invoke PaintBlock, eax, stockY, ecx, 1, COLOR_MUTED, '.'
+    invoke PaintBlock, barX, stockY, ecx, 1, COLOR_MUTED SHL 4, ' '
+    mov eax, playerInk[ebx*TYPE DWORD]
+    shl eax, 4
+    invoke PaintBlock, barX, stockY, [edi].PlayerState.remainingWalls, 1, eax, ' '
+    mov ecx, 1
+darkWall:
+    cmp ecx, [edi].PlayerState.remainingWalls
+    jae wallBarDone
+    ; the dark shade is the bright one without the intensity bit
+    mov eax, playerInk[ebx*TYPE DWORD]
+    and eax, 7
+    shl eax, 4
+    mov edx, barX
+    add edx, ecx
+    push ecx
+    invoke PaintBlock, edx, stockY, 1, 1, eax, ' '
+    pop ecx
+    add ecx, 2
+    jmp darkWall
+wallBarDone:
     ; online: mark your own seat (netSeat is NO_PLAYER in local games, so never matches)
     cmp ebx, netSeat
     jne stockLineDone
@@ -709,9 +721,13 @@ DrawLegend PROC
     mov eax, panelX
     inc eax
     invoke PaintBlock, eax, ORIGIN_Y + 10, 1, 1, COLOR_P2 SHL 4, ' '
-    invoke PanelPair, 1, ORIGIN_Y + 10, COLOR_P2 SHL 4, ADDR lastWallSample, ADDR lastWallLabel
+    ; the newest wall: owner's colour with a white stripe
+    invoke PanelPair, 1, ORIGIN_Y + 10, COLOR_P2 SHL 4, ADDR noMarker, ADDR lastWallLabel
+    mov eax, panelX
+    add eax, PANEL_SAMPLE2_X + 1
+    invoke PaintBlock, eax, ORIGIN_Y + 10, 1, 1, COLOR_STRIPE, ' '
     invoke PanelPair, 0, ORIGIN_Y + 11, COLOR_HINT, ADDR noMarker, ADDR validLabel
-    invoke PanelPair, 1, ORIGIN_Y + 11, COLOR_INVALID SHL 4, ADDR invalidSample, ADDR invalidLabel
+    invoke PanelPair, 1, ORIGIN_Y + 11, COLOR_INVALID SHL 4, ADDR noMarker, ADDR invalidLabel
     ret
 DrawLegend ENDP
 
@@ -728,6 +744,31 @@ DrawControls PROC
     invoke PanelPair, 0, ORIGIN_Y + 16, COLOR_KEYCAP, ADDR keyEsc, ADDR cancelLabel
     ret
 DrawControls ENDP
+
+; DrawCrossings - a tile-coloured block in every groove crossing inside the board
+; in:  none
+; out: none (nothing in the small layout, where the mark would be as big as a cell)
+; clobbers: eax, ecx, edx, flags
+DrawCrossings PROC USES esi edi
+    cmp tileWidth, SMALL_TILE_W
+    je crossingsDone
+    xor esi, esi
+crossingRow:
+    xor edi, edi
+crossingCol:
+    invoke GridToScreen, esi, edi
+    add eax, tileWidth
+    add edx, tileHeight
+    invoke PaintBlock, eax, edx, GAP_W, GAP_H, tileInk, ' '
+    inc edi
+    cmp edi, WALL_COLS
+    jb crossingCol
+    inc esi
+    cmp esi, WALL_ROWS
+    jb crossingRow
+crossingsDone:
+    ret
+DrawCrossings ENDP
 
 ; DrawBoard - start a fresh frame with the base board or the size warning
 ; in:  pGame (read only)
@@ -747,6 +788,14 @@ viewReady:
     invoke PrintAt, SMALL_HINT_X, 0, COLOR_MUTED, ADDR smallViewHint
 fullView:
     call DrawColumnLabels
+    ; the grooves: one plate under the whole board, then the tiles on top
+    invoke GridToScreen, BOARD_ROWS - 1, BOARD_COLS - 1
+    add eax, tileWidth
+    sub eax, ORIGIN_X
+    add edx, tileHeight
+    sub edx, ORIGIN_Y
+    invoke PaintBlock, ORIGIN_X, ORIGIN_Y, eax, edx, grooveInk, ' '
+    call DrawCrossings
     xor esi, esi
 drawNextRow:
     mov edx, pGame
